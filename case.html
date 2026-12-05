@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Case | The Casebook</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT,WONK@0,9..144,300..900,0..100,0..1;1,9..144,300..900,0..100,0..1&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&family=Barlow+Condensed:wght@500;600&display=swap" rel="stylesheet">
+<!-- PyScript runs our Python in the browser -->
+<link rel="stylesheet" href="https://pyscript.net/releases/2025.10.3/core.css">
+<script type="module" src="https://pyscript.net/releases/2025.10.3/core.js"></script>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body class="case-page">
+<div id="loader" aria-live="polite">
+  <div class="in">
+    <span class="mark">The Casebook</span>
+    <span class="sc">Opening the case</span>
+    <div class="bar"><i></i></div>
+    <p class="slow">Still loading. The first visit needs an internet connection to download Python; after that it is quicker.</p>
+  </div>
+</div>
+
+<header class="top">
+  <span class="here sc">Ethics Bowl regionals 2026-27</span>
+  <a class="mark" href="index.html">The Casebook</a>
+  <nav><a href="index.html" class="hide-s">Home</a><a href="index.html#all">All cases</a><button class="imp" id="impOpen">Import cases</button></nav>
+</header>
+
+<section class="chead" id="chead"></section>
+
+
+<main>
+  <section id="p-text" role="tabpanel" aria-labelledby="t-text"></section>
+  <section id="p-sides" role="tabpanel" aria-labelledby="t-sides" hidden></section>
+  <section id="p-notes" role="tabpanel" aria-labelledby="t-notes" hidden></section>
+</main>
+
+
+<nav class="dial" id="dial" aria-label="Case sections">
+  <a class="end prev" id="prev" href="#c15"></a>
+  <div class="mid">
+    <em>Section</em>
+    <div class="track" id="track" role="tablist">
+      <a role="tab" id="t-text" data-t="text" href="#c01">Case text</a>
+      <a role="tab" id="t-sides" data-t="sides" href="#c01-sides">Both sides</a>
+      <a role="tab" id="t-notes" data-t="notes" href="#c01-notes">Notes</a>
+    </div>
+  </div>
+  <a class="end next" id="next" href="#c02"></a>
+  <div class="ticks" id="ticks" aria-label="All cases"></div>
+</nav>
+
+<div class="tool" id="tool" hidden></div>
+
+<div class="modal" id="importModal" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="impTitle">
+    <h2 id="impTitle" class="disp">Import the case set</h2>
+    <label class="drop"><input type="file" id="impFile" accept="application/pdf,.pdf"><span>Choose the PDF</span></label>
+    <ul class="implog" id="impLog"></ul>
+    <div class="impres" id="impRes"></div>
+    <div class="row2"><button class="btn" id="impSave" hidden>Use this text</button><button class="btn ghost" id="impClose">Close</button></div>
+  </div>
+</div>
+
+<script type="py" src="./py/case.py" config="./pyscript.json"></script>
+</body>
+</html>

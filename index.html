@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Casebook</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT,WONK@0,9..144,300..900,0..100,0..1;1,9..144,300..900,0..100,0..1&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap" rel="stylesheet">
+<!-- PyScript runs our Python in the browser -->
+<link rel="stylesheet" href="https://pyscript.net/releases/2025.10.3/core.css">
+<script type="module" src="https://pyscript.net/releases/2025.10.3/core.js"></script>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="loader" aria-live="polite">
+  <div class="in">
+    <span class="mark">The Casebook</span>
+    <span class="sc">Starting Python in your browser</span>
+    <div class="bar"><i></i></div>
+    <p class="slow">Still loading. The first visit needs an internet connection to download Python; after that it is quicker.</p>
+  </div>
+</div>
+
+<header class="top">
+  <span class="here sc">Ethics Bowl regionals 2026-27</span>
+  <a class="mark" href="index.html">The Casebook</a>
+  <nav><a href="index.html" aria-current="page" class="hide-s">Home</a><a href="#all">All cases</a><button class="imp" id="impOpen">Import cases</button></nav>
+</header>
+
+<main>
+  <section class="stage" id="stage" aria-label="The fifteen cases">
+    <div class="floor" aria-hidden="true"></div>
+    <div class="ring" id="ring"></div>
+    <div class="centre">
+      <h1 class="disp">NHSEB Regional Case Set</h1>
+      <div class="orn" aria-hidden="true"><i></i></div>
+    </div>
+    <div class="label" id="label"></div>
+  </section>
+
+  <section class="list" id="all">
+    <h2 class="disp">The index</h2>
+    <div class="rows" id="rows"></div>
+  </section>
+</main>
+
+<footer>
+  <p>Cases: NHSEB 2026-27 Regional Case Set, UNC Parr Center for Ethics.</p>
+  <p>Photographs: public domain, Wikimedia Commons.</p>
+</footer>
+
+<div class="modal" id="importModal" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="impTitle">
+    <h2 id="impTitle" class="disp">Import the case set</h2>
+    <label class="drop"><input type="file" id="impFile" accept="application/pdf,.pdf"><span>Choose the PDF</span></label>
+    <ul class="implog" id="impLog"></ul>
+    <div class="impres" id="impRes"></div>
+    <div class="row2"><button class="btn" id="impSave" hidden>Use this text</button><button class="btn ghost" id="impClose">Close</button></div>
+  </div>
+</div>
+
+<script type="py" src="./py/home.py" config="./pyscript.json"></script>
+</body>
+</html>
