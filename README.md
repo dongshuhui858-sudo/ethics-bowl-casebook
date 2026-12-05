@@ -1,0 +1,49 @@
+# The Casebook
+
+A study site for the NHSEB (National High School Ethics Bowl) 2026-27 regional case set. All of the site's logic is written in Python and runs in the browser with [PyScript](https://pyscript.net).
+
+**Live site:** https://dongshuhui858-sudo.github.io/ethics-bowl-casebook/
+
+## What it does
+
+- **Home:** the fifteen cases hang in a slow 3D carousel of archival photographs. Click one to open the case.
+- **Case text:** read the case, select words to mark them as a key fact, a tension or a question, and write a note beside each mark.
+- **Both sides:** each case is broken into discussion questions, with one side on the left and the other on the right, ending in a dialectical view that takes something from both.
+- **Notes:** every mark and note for the case in one place, plus space for your team's position. Notes are saved in your browser.
+- **Import cases:** choose the official case set PDF and the site reads it in the browser, splits it into the fifteen cases and fills in the official text and discussion questions. Nothing is uploaded.
+
+Switch between sections, or move to the previous or next case, with the dial at the bottom of each case page.
+
+## Run it on your computer
+
+PyScript loads the `.py` files over the web, so opening `index.html` directly does not work. Start a small local server instead:
+
+```
+python3 run.py
+```
+
+This opens the site in your browser. You can also run `python3 -m http.server 8000` in this folder and open http://localhost:8000.
+
+The first visit needs an internet connection to download Python for the browser.
+
+## Files
+
+| File | What it is |
+| --- | --- |
+| `index.html` | Home page with the carousel and the index of cases |
+| `case.html` | Case page: case text, both sides, notes |
+| `css/style.css` | All the styles |
+| `py/data.py` | Every case: title, cover photo, retold text, discussion questions, both sides, dialectical view |
+| `py/common.py` | Shared pieces: covers, saving notes in the browser |
+| `py/home.py` | The 3D carousel and the index |
+| `py/case.py` | Marking text, margin notes, the both-sides page, the notes page, the section dial |
+| `py/importer.py` | Reading the case set PDF with pypdf and splitting it into cases |
+| `pyscript.json` | Tells PyScript which Python files to load |
+| `run.py` | Starts a local server and opens the site |
+
+## Credits
+
+- Case titles and the official case text: NHSEB 2026-27 Regional Case Set, UNC Parr Center for Ethics. The text built into the site is a short retelling; import the official PDF to read the real cases.
+- Photographs: public domain, from Wikimedia Commons (Library of Congress Photochrom collection, FSA/OWI color photographs, NOAA and others). Each case page credits its photograph.
+- Fonts: Fraunces, STIX Two Text and Barlow Condensed, from Google Fonts.
+- PDF reading: [pypdf](https://pypi.org/project/pypdf/).
