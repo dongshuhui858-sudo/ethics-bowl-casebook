@@ -1,6 +1,7 @@
-"""Shared helpers for both pages: covers, escaping, and saving notes in this browser."""
+"""Shared helpers for both pages: covers, escaping, and saving notes (in this browser, and for the team)."""
 import json
 
+import sync
 from data import CASES
 
 try:  # inside the browser (PyScript)
@@ -71,7 +72,7 @@ def add_tilt(elements):
         el.addEventListener("pointerleave", leave)
 
 
-# ---------- notes are saved in this browser (localStorage) ----------
+# ---------- notes are saved in this browser (localStorage); sync.py shares them with the team ----------
 
 def load(key, default):
     try:
@@ -82,11 +83,15 @@ def load(key, default):
 
 
 def save(key, value):
+    shared = sync.watching(key)
+    old = load(key, None) if shared else None
     try:
         window.localStorage.setItem(key, json.dumps(value))
-        return True
     except Exception:
         return False
+    if shared:
+        sync.record(key, old, value)     # queue the change for the team
+    return True
 
 
 def key_highlights(i, version):

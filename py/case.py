@@ -13,6 +13,7 @@ import random
 from pyscript import document, window
 from pyscript.ffi import create_proxy, to_js
 
+import sync
 from data import CASES
 from common import (pad, esc, cover_html, load, save, add_tilt,
                     key_highlights, key_own_text, key_version, key_notes, key_official)
@@ -25,7 +26,7 @@ NOTE_FIELDS = [("stand", "Where our team lands"), ("against", "The strongest poi
                ("judges", "Questions we expect from the judges")]
 REDUCE = window.matchMedia("(prefers-reduced-motion: reduce)").matches
 
-page = {"ci": 0, "tab": "text", "last_case": -1, "pending_focus": None, "selection": None}
+page = {"ci": 0, "tab": "text", "last_case": -1, "pending_focus": None, "selection": None, "wait": None}
 proxies = []                      # keep every proxy alive for as long as the page is open
 
 
@@ -256,13 +257,18 @@ def render_margin():
         cards.append(
             f'<div class="mnote" data-id="{esc(m["id"])}" style="--c:{COLOUR[m["k"]]}"><q>{esc(snip)}</q>'
             f'<textarea aria-label="Note on: {esc(snip)}" placeholder="Your thought on this">{esc(m.get("n", ""))}</textarea>'
-            f'<div class="act"><span>{TYPE_NAME[m["k"]]}</span><button data-del="{esc(m["id"])}">Remove</button></div></div>')
+            f'<div class="act"><span>{TYPE_NAME[m["k"]]}{by_line(m)}</span><button data-del="{esc(m["id"])}">Remove</button></div></div>')
     box.innerHTML = "".join(cards)
     for ta in box.querySelectorAll("textarea"):
         autosize(ta)
     box.addEventListener("input", on_margin_input)
     box.addEventListener("click", on_margin_click)
     layout_margin()
+
+
+def by_line(m):
+    """Who made a mark, once the casebook is shared with a team."""
+    return f' &middot; {esc(m["by"])}' if m.get("by") and sync.team() else ""
 
 
 def autosize(ta):
@@ -495,7 +501,7 @@ def on_tool_click(event):
     text = paragraphs()[chosen["p"]]
     new_id = f"{int(time.time() * 1000):x}{random.randint(0, 0xffff):04x}"
     marks.append({"id": new_id, "p": chosen["p"], "s": chosen["s"], "e": chosen["e"], "k": b.dataset.k,
-                  "q": text[chosen["s"]:chosen["e"]], "n": "", "t": int(time.time())})
+                  "q": text[chosen["s"]:chosen["e"]], "n": "", "t": int(time.time()), "by": sync.my_name()})
     if not set_marks(v, marks):
         show_message("This browser blocked saving, so marks will not be kept.", tool.getBoundingClientRect())
         return
@@ -621,7 +627,9 @@ def render_notes():
                        f'<div class="act"><button data-show="{esc(m["id"])}" data-v="{m["v"]}">Show in the text</button>{where}</div></div>')
     if not groups:
         groups = '<p class="empty-m" style="margin-top:24px">Nothing marked yet.</p>'
+    rows = sync.base()
     fields = "".join(f'<div class="field"><label for="f-{k}">{name}</label>'
+                     f'<small class="who">{esc(sync.who(key_notes(ci) + "#" + k, rows))}</small>'
                      f'<textarea id="f-{k}" data-k="{k}">{esc(saved.get(k, ""))}</textarea></div>' for k, name in NOTE_FIELDS)
     el("p-notes").innerHTML = f"""<div class="notes">
       <h2 class="disp">Notes</h2>
@@ -633,13 +641,19 @@ def render_notes():
     el("copyAll").addEventListener("click", on_copy_all)
 
 
-notes_timer = {"id": None}
+notes_timer = {"id": None, "typed": set()}
 
 
 def flush_notes(*_):
-    values = {k: el(f"f-{k}").value for k, _ in NOTE_FIELDS}
+    # Save only the fields typed in, so a field a teammate changed meanwhile is not put back.
+    values = load(key_notes(page["ci"]), {})
+    for k in notes_timer["typed"]:
+        if el(f"f-{k}") is not None:
+            values[k] = el(f"f-{k}").value
+    notes_timer["typed"].clear()
     ok = save(key_notes(page["ci"]), values)
-    el("nStat").textContent = "Saved in this browser." if ok else "This browser blocked saving. Copy your notes before you leave."
+    where = "Saved for your team." if sync.team() else "Saved in this browser."
+    el("nStat").textContent = where if ok else "This browser blocked saving. Copy your notes before you leave."
     update_notes_tab()
 
 
@@ -647,8 +661,10 @@ flush_notes_proxy = proxy(flush_notes)
 
 
 def on_notes_input(event):
-    if event.target.closest("textarea[data-k]") is None:
+    ta = event.target.closest("textarea[data-k]")
+    if ta is None:
         return
+    notes_timer["typed"].add(ta.dataset.k)
     if notes_timer["id"] is not None:
         window.clearTimeout(notes_timer["id"])
     notes_timer["id"] = window.setTimeout(flush_notes_proxy, 350)
@@ -696,6 +712,42 @@ def on_copy_all(event):
         not_copied()
 
 
+# =====================================================================
+# A teammate changed something
+# =====================================================================
+
+def editing():
+    """True while someone is typing, selecting words or pasting text: do not redraw under them."""
+    a = document.activeElement
+    if a is not None and a.matches("#p-text textarea, #p-notes textarea"):
+        return True
+    paste = el("paste")
+    return not tool.hidden or (paste is not None and not paste.hidden)
+
+
+def on_team_change(*_):
+    """Redraw the open section with the team's changes, keeping the reader where they are."""
+    page["wait"] = None
+    if editing():
+        page["wait"] = window.setTimeout(on_team_change_proxy, 1500)    # try again in a moment
+        return
+    y = window.scrollY
+    if page["tab"] == "text":
+        render_text()
+    elif page["tab"] == "notes":
+        render_notes()
+    update_notes_tab()
+    window.scrollTo(0, y)
+
+
+on_team_change_proxy = proxy(on_team_change)
+
+
+def team_changed():
+    if page["wait"] is None:
+        on_team_change()
+
+
 # ---------- wire everything up once ----------
 for name, fn in (("mouseup", on_mouseup), ("keyup", on_keyup), ("touchend", on_touchend)):
     document.addEventListener(name, proxy(fn))
@@ -723,3 +775,6 @@ on_margin_click = proxy(on_margin_click)
 import_proxies = setup_import(render)
 render()
 document.body.classList.add("ready")
+
+# Then bring in the team's changes.
+await sync.start(team_changed)

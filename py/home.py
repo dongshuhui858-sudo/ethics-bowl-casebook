@@ -6,6 +6,7 @@ import math
 from pyscript import document, window
 from pyscript.ffi import create_proxy
 
+import sync
 from data import CASES
 from common import pad, esc, cover_html, note_count, add_tilt
 from importer import setup_import
@@ -144,3 +145,6 @@ import_proxies = setup_import(render_index)
 document.body.classList.add("ready")
 state["start"] = state["last"] = window.performance.now()
 window.requestAnimationFrame(frame_proxy)
+
+# Then bring in the team's changes (the list of cases redraws if any arrive).
+await sync.start(render_index)

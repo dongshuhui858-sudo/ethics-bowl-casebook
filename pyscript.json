@@ -2,6 +2,7 @@
   "files": {
     "./py/data.py": "./data.py",
     "./py/common.py": "./common.py",
+    "./py/sync.py": "./sync.py",
     "./py/importer.py": "./importer.py"
   }
 }

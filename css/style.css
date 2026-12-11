@@ -231,6 +231,25 @@ footer p { margin: 0; max-width: 62ch; }
 .impres div { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--line); }
 .impres .no { color: var(--brick); }
 .sheet .row2 { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 18px; }
+.btn:disabled { opacity: .5; cursor: wait; }
+
+/* Team notebook: the chip in the header, the team dialog, and who changed a note */
+.sync { display: inline-flex; align-items: center; gap: 7px; max-width: 140px; min-height: 40px; padding: 7px 2px; color: var(--soft); white-space: nowrap; }
+.sync span { overflow: hidden; text-overflow: ellipsis; }
+.sync:hover span { color: var(--ink); text-decoration: underline; text-decoration-color: var(--brass); text-underline-offset: 5px; }
+.sync i { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--slate); }
+.sync[data-s=local] i { background: none; border: 1px solid var(--soft); }
+.sync[data-s=saving] i { background: var(--brass); animation: pulse .9s ease-in-out infinite alternate; }
+.sync[data-s=offline] i { background: var(--brick); }
+@keyframes pulse { to { opacity: .3; } }
+@media (max-width: 1180px) { .sync span { display: none; } .sync { min-width: 30px; justify-content: center; } }   /* the header has no room: dot only, the words are in its tooltip */
+.field input { width: 100%; min-height: 44px; font: 16px/1.5 var(--body); color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 2px; padding: 8px 10px; }
+.sheet .field:first-child { margin-top: 4px; }
+.sheet .tnote { margin: 16px 0 0; font-size: 15px; }
+.sheet .terr { margin: 10px 0 0; font-size: 15px; color: var(--brick); }
+.sheet .terr:empty { display: none; }
+.field .who { font-size: 13px; font-style: italic; color: var(--soft); margin-top: -4px; }
+.field .who:empty { display: none; }
 
 /* Loading screen while Python starts (Elliot-style intro) */
 #loader { position: fixed; inset: 0; z-index: 100; background: #15120F var(--grain); background-size: 220px; color: #EEE7D9; display: grid; place-items: center; transition: opacity .6s, visibility .6s; }

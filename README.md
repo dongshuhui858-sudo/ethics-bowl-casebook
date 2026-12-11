@@ -9,10 +9,21 @@ A study site for the NHSEB (National High School Ethics Bowl) 2026-27 regional c
 - **Home:** the fifteen cases hang in a slow 3D carousel of archival photographs. Click one to open the case.
 - **Case text:** read the case, select words to mark them as a key fact, a tension or a question, and write a note beside each mark.
 - **Both sides:** each case is broken into discussion questions, with one side on the left and the other on the right, ending in a dialectical view that takes something from both.
-- **Notes:** every mark and note for the case in one place, plus space for your team's position. Notes are saved in your browser.
+- **Notes:** every mark and note for the case in one place, plus space for your team's position, with who last changed each field.
+- **Team notebook:** everyone who enters the same team code shares one set of marks and notes, saved online in Supabase. The dot in the header shows whether your changes have reached the team. Without a team code, notes stay in your browser only.
 - **Import cases:** choose the official case set PDF and the site reads it in the browser, splits it into the fifteen cases and fills in the official text and discussion questions. Nothing is uploaded.
 
 Switch between sections, or move to the previous or next case, with the dial at the bottom of each case page.
+
+## How the team notebook works
+
+- Each browser keeps a copy in localStorage, so the site opens fast and keeps working offline.
+- Every save is queued and sent to the Supabase table `casebook_items` in the background; without internet the queue waits and is sent later.
+- Each mark is its own row and each notes field is its own row, so two people marking at the same time keep both sets of marks. If two people edit the same notes field, the later save wins.
+- The page sends the team code in a request header, and the table's rules (`supabase/setup.sql`) only let a request read or change rows with that same code. Nobody can list other teams.
+- The Supabase key in `py/sync.py` is a publishable key, which is meant to be in a web page.
+
+To set up a new Supabase project, run `supabase/setup.sql` once in its SQL Editor and put the project URL and publishable key at the top of `py/sync.py`.
 
 ## Run it on your computer
 
@@ -35,6 +46,8 @@ The first visit needs an internet connection to download Python for the browser.
 | `css/style.css` | All the styles |
 | `py/data.py` | Every case: title, cover photo, retold text, discussion questions, both sides, dialectical view |
 | `py/common.py` | Shared pieces: covers, saving notes in the browser |
+| `py/sync.py` | The team notebook: sending changes to Supabase, fetching teammates' changes, the team dialog |
+| `supabase/setup.sql` | Creates the team notebook table and its access rules in Supabase |
 | `py/home.py` | The 3D carousel and the index |
 | `py/case.py` | Marking text, margin notes, the both-sides page, the notes page, the section dial |
 | `py/importer.py` | Reading the case set PDF with pypdf and splitting it into cases |
@@ -47,3 +60,4 @@ The first visit needs an internet connection to download Python for the browser.
 - Photographs: public domain, from Wikimedia Commons (Library of Congress Photochrom collection, FSA/OWI color photographs, NOAA and others). Each case page credits its photograph.
 - Fonts: Fraunces, STIX Two Text and Barlow Condensed, from Google Fonts.
 - PDF reading: [pypdf](https://pypi.org/project/pypdf/).
+- Team notebook: [Supabase](https://supabase.com).
