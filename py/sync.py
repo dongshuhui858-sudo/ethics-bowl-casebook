@@ -108,6 +108,20 @@ def clean_code(text):
     return re.sub(r"\s+", "-", (text or "").strip().lower())
 
 
+MARK_ROW = re.compile(r"^casebook-\d\d-highlights-(retold|own)#")
+NOTE_ROW = re.compile(r"^casebook-\d\d-(notes|chain)#")
+
+
+def joined_text(code, keys):
+    """The notice after joining: a new team, or what the team already has."""
+    if not keys:
+        return f"Created team {code}. Send this code to your teammates so they can join."
+    marks = sum(1 for k in keys if MARK_ROW.match(k))
+    notes = sum(1 for k in keys if NOTE_ROW.match(k))
+    have = " and ".join(f"{n} {word}{'' if n == 1 else 's'}" for n, word in ((marks, "mark"), (notes, "note")) if n)
+    return f"Joined team {code}." + (f" Your team has {have} so far." if have else "")
+
+
 def ago(iso, now=None):
     try:
         t = datetime.fromisoformat(iso.replace("Z", "+00:00"))
@@ -191,7 +205,8 @@ def _rebuild():
 
 
 state = {"seq": int(time.time() * 1000), "status": "local", "code": 0, "on_change": None,
-         "timer": None, "chip": None, "dialog": None, "first": None, "proxies": []}
+         "timer": None, "chip": None, "dialog": None, "first": None, "proxies": [],
+         "new_ok": None, "toast": None, "toast_timer": None}
 lock = asyncio.Lock()
 
 
@@ -486,6 +501,7 @@ DIALOG = """<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="
     <div class="field"><label for="teamName">Your name</label>
       <input id="teamName" maxlength="40" autocomplete="nickname" placeholder="Shown next to what you write"></div>
     <p class="tnote" id="teamNote"></p>
+    <p class="tnew" id="teamNew" role="status" hidden></p>
     <p class="terr" id="teamErr" role="alert"></p>
     <div class="row2"><button class="btn" type="submit" id="teamJoin">Join team</button>
       <button class="btn ghost" type="button" id="teamLocal">Use only this browser</button>
@@ -516,6 +532,7 @@ def open_dialog(first=False):
     _el("teamJoin").textContent = "Save" if t else "Join team"
     _el("teamLocal").textContent = "Leave team" if t else "Use only this browser"
     _el("teamClose").hidden = first
+    _reset_new()
     state["first"] = asyncio.get_event_loop().create_future()
     state["dialog"].hidden = False
     _el("teamCode").focus()
@@ -533,6 +550,24 @@ def _busy(on):
         _el(id_).disabled = on
 
 
+def _reset_new():
+    """Forget an unconfirmed new team code: hide the question and put the button back."""
+    state["new_ok"] = None
+    _el("teamNew").hidden = True
+    _el("teamJoin").textContent = "Save" if team() else "Join team"
+
+
+def _ask_new(code):
+    # No row has this code: it may be a new team, or a teammate's code typed wrong. Ask before creating it.
+    state["new_ok"] = code
+    _el("teamErr").textContent = ""
+    box = _el("teamNew")
+    box.innerHTML = (f"<b>No team uses &ldquo;{code}&rdquo; yet.</b> Click <b>Create team</b> to start a new team "
+                     "with this code. If a teammate sent you a code, check that you typed it exactly.")
+    box.hidden = False
+    _el("teamJoin").textContent = "Create team"
+
+
 async def _on_join():
     code, name = clean_code(_el("teamCode").value), _el("teamName").value.strip()[:40]
     if not TEAM_CODE.match(code):
@@ -540,13 +575,44 @@ async def _on_join():
         return
     _busy(True)
     _el("teamErr").textContent = "Connecting..."
+    found = None
     try:
+        if code != team():
+            listing, status = await _rows(code, "key")
+            if listing is None:
+                _el("teamErr").textContent = _reach_error(status)
+                return
+            found = [r["key"] for r in listing]
+            if not found and state["new_ok"] != code:
+                _ask_new(code)
+                return
         msg = await join(code, name)
     finally:
         _busy(False)
     _el("teamErr").textContent = msg
     if not msg:
         close_dialog()
+        if found is not None:
+            show_toast(joined_text(code, found))
+
+
+def _code_input(event):
+    if state["new_ok"] and clean_code(_el("teamCode").value) != state["new_ok"]:
+        _reset_new()
+
+
+def _hide_toast(*_):
+    state["toast"].hidden = True
+
+
+def show_toast(text):
+    """A short notice at the bottom of the page, gone after a few seconds."""
+    box = state["toast"]
+    box.textContent = text
+    box.hidden = False
+    if state["toast_timer"] is not None:
+        window.clearTimeout(state["toast_timer"])
+    state["toast_timer"] = window.setTimeout(state["toast_hide"], 6000)
 
 
 async def _on_local():
@@ -602,7 +668,14 @@ def _build():
     dialog.innerHTML = DIALOG
     document.body.appendChild(dialog)
     state["dialog"] = dialog
-    for target, name, fn in ((chip, "click", _chip_click), (_el("teamForm"), "submit", _submit),
+    toast = document.createElement("div")
+    toast.className = "toast"
+    toast.setAttribute("role", "status")
+    toast.hidden = True
+    document.body.appendChild(toast)
+    state["toast"] = toast
+    state["toast_hide"] = _proxy(_hide_toast)
+    for target, name, fn in ((chip, "click", _chip_click), (_el("teamForm"), "submit", _submit), (_el("teamCode"), "input", _code_input),
                              (_el("teamLocal"), "click", _local), (_el("teamClose"), "click", close_dialog),
                              (dialog, "click", _backdrop), (document, "keydown", _key),
                              (document, "visibilitychange", _wake), (window, "online", _wake)):

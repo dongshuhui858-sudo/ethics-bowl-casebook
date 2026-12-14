@@ -28,11 +28,12 @@ To set up a new Supabase project, run `supabase/setup.sql` once in its SQL Edito
 
 ## How the AI helper works
 
-- The page never holds an OpenAI key. It sends the request to the Supabase Edge Function `casebook-ai` (`supabase/functions/casebook-ai/index.ts`), which holds the key as a secret and calls OpenAI (model `gpt-6-luna`).
-- The function only does three fixed jobs (define a term, stress-test an argument, suggest other wordings), so it cannot be used as a general chatbot.
-- Only requests with a team code are answered, and each team gets 300 requests a day (3000 a day for all teams), counted in the table `casebook_ai_usage`.
+The page never holds an OpenAI key. The AI helper only does three fixed jobs (define a term, stress-test an argument, suggest other wordings), so it cannot be used as a general chatbot. It uses the model `gpt-6-luna` and works in one of two ways:
 
-To set it up in a new Supabase project: run `supabase/setup.sql`, deploy the function, and add `OPENAI_API_KEY` under Edge Functions, Secrets.
+- **On this website (GitHub Pages):** each team adds one OpenAI API key in **Settings**, and everyone in the team uses it. The key is sent once to the Supabase Edge Function `casebook-ai` (`supabase/functions/casebook-ai/index.ts`), which checks it with OpenAI and keeps it encrypted in Supabase Vault (`supabase/team_keys.sql`). Nobody can read it back, not even the person who added it; Settings shows only its last 4 characters. Each team gets 300 requests a day, counted in the table `casebook_ai_usage`.
+- **On your own computer with `run.py`:** if your computer has an `OPENAI_API_KEY` (in the shell profile, for example `.zshrc`), `run.py` answers the AI helper itself with that key (`local_ai.py`), and there is nothing to set in Settings. It only answers this site's own page, so other websites cannot use your key.
+
+To set it up in a new Supabase project: run `supabase/setup.sql` and `supabase/team_keys.sql`, and deploy the function.
 
 ## Run it on your computer
 
@@ -42,7 +43,7 @@ PyScript loads the `.py` files over the web, so opening `index.html` directly do
 python3 run.py
 ```
 
-This opens the site in your browser, at http://localhost:8200 or the next free port. It tells the browser not to keep old copies of the files, so a change shows up on the next reload.
+This opens the site in your browser, at http://localhost:8200 or the next free port. It tells the browser not to keep old copies of the files, so a change shows up on the next reload. If your computer has an `OPENAI_API_KEY`, the AI helper uses it.
 
 The first visit needs an internet connection to download Python for the browser.
 
@@ -57,14 +58,16 @@ The first visit needs an internet connection to download Python for the browser.
 | `py/common.py` | Shared pieces: covers, saving notes in the browser |
 | `py/sync.py` | The team notebook: sending changes to Supabase, fetching teammates' changes, the team dialog |
 | `py/settings.py` | The Settings sheet: team, light or dark, importing cases |
-| `py/ai.py` | Asks the AI helper through the Supabase Edge Function |
+| `py/ai.py` | Asks the AI helper: `run.py` on your computer, or the Supabase Edge Function with the team's key |
 | `supabase/setup.sql` | Creates the team notebook table, its access rules and the AI usage counter in Supabase |
+| `supabase/team_keys.sql` | Keeps each team's OpenAI key encrypted in Supabase Vault, readable only by the Edge Function |
 | `supabase/functions/casebook-ai/index.ts` | The Edge Function that holds the OpenAI key and answers the AI helper's three jobs |
 | `py/home.py` | The 3D carousel and the index |
 | `py/case.py` | Marking text, margin notes, the AI cards, the both-sides page, the notes page with the logic chain and stress test, the section dial |
 | `py/importer.py` | Reading the case set PDF with pypdf and splitting it into cases |
 | `pyscript.json` | Tells PyScript which Python files to load |
-| `run.py` | Starts a local server and opens the site |
+| `run.py` | Starts a local server, opens the site, and answers the AI helper with the key on your computer |
+| `local_ai.py` | The AI helper's instructions and OpenAI call for `run.py` (the same instructions as the Edge Function) |
 
 ## Credits
 

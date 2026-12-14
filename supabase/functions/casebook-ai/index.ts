@@ -1,12 +1,14 @@
-// The Casebook's AI helper, run by Supabase as an Edge Function.
-// It holds the OpenAI key, so the key never reaches the web page. The page sends a task name and
-// the text that task needs; the instructions to the model live here, so the function cannot be
-// used as a general chatbot. Only teams can use it, and each team has a daily limit.
+// The Casebook's AI helper on GitHub Pages, run by Supabase as an Edge Function.
+// Each team adds one OpenAI API key in Settings; it is kept encrypted in Supabase Vault
+// (supabase/team_keys.sql) and only this function can read it, so the key never reaches a web page.
+// The page sends a task name and the text that task needs; the instructions to the model live here,
+// so the function cannot be used as a general chatbot. Each team has a daily limit.
+// On your own computer, run.py answers the same tasks with the key on that computer (local_ai.py):
+// keep the instructions in both files the same.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 
 const MODEL = "gpt-6-luna";
-const TEAM_DAILY_LIMIT = 300;   // requests per team per day
-const ALL_DAILY_LIMIT = 3000;   // requests per day for everyone together
+const TEAM_DAILY_LIMIT = 300;   // requests per team per day, so a lost team code cannot run up the team's bill
 const TEAM_CODE = /^[a-z0-9_-]{6,40}$/;
 
 const CORS = {
@@ -68,16 +70,57 @@ Write 3 different replacements for the selected words only. Each must read natur
 Return {"options": [{"text": the replacement words, "why": one short sentence on what this option does differently}]}.`,
 };
 
-async function countCall(team: string): Promise<{ team: number; all: number } | null> {
+// Call one of the database functions that only this function (the service role) may use.
+async function rpc(name: string, args: Payload): Promise<{ ok: boolean; data: unknown }> {
   const url = Deno.env.get("SUPABASE_URL");
   const service = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  if (!url || !service) return null;
-  const r = await fetch(`${url}/rest/v1/rpc/casebook_ai_tick`, {
+  if (!url || !service) return { ok: false, data: null };
+  const r = await fetch(`${url}/rest/v1/rpc/${name}`, {
     method: "POST",
     headers: { apikey: service, Authorization: `Bearer ${service}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ p_team: team }),
+    body: JSON.stringify(args),
   });
-  return r.ok ? await r.json() : null;
+  const text = await r.text();
+  try {
+    return { ok: r.ok, data: text ? JSON.parse(text) : null };
+  } catch {
+    return { ok: r.ok, data: null };
+  }
+}
+
+// Count one request for the team. Returns the team's count today, or null if it could not be counted.
+async function countCall(team: string): Promise<number | null> {
+  const r = await rpc("casebook_ai_tick", { p_team: team });
+  const n = (r.data as { team?: number } | null)?.team;
+  return r.ok && typeof n === "number" ? n : null;
+}
+
+// Settings: see, add or remove the team's key. The key is never sent back, only its last 4 characters.
+async function manageKey(task: string, team: string, body: Payload): Promise<Response> {
+  if (task === "key_info") {
+    const r = await rpc("casebook_key_info", { p_team: team });
+    return r.ok ? reply(200, { info: r.data }) : reply(500, { error: "Could not check the team's key. Try again." });
+  }
+  if (task === "key_clear") {
+    const r = await rpc("casebook_key_clear", { p_team: team });
+    return r.ok ? reply(200, { info: null }) : reply(500, { error: "Could not remove the key. Try again." });
+  }
+  const key = String(body.key ?? "").trim();
+  if (!/^sk-\S{17,397}$/.test(key)) {
+    return reply(400, { error: "That does not look like an OpenAI API key. It starts with sk-." });
+  }
+  const used = await countCall(team);       // counted, so the function cannot be used to try out many keys
+  if (used === null) return reply(500, { error: "Could not save the key. Try again in a moment." });
+  if (used > TEAM_DAILY_LIMIT) return reply(429, { error: "Your team has used today's requests. Try again tomorrow." });
+  const check = await fetch("https://api.openai.com/v1/models", { headers: { Authorization: `Bearer ${key}` } });
+  if (check.status === 401) {
+    return reply(400, { error: "OpenAI did not accept this key. Copy it again from platform.openai.com." });
+  }
+  if (!check.ok && check.status !== 403) {   // 403: a key limited to some uses; it may still answer
+    return reply(502, { error: "Could not check the key with OpenAI. Try again in a moment." });
+  }
+  const saved = await rpc("casebook_key_set", { p_team: team, p_key: key, p_by: clip(body.by, 40) });
+  return saved.ok ? reply(200, { info: saved.data }) : reply(500, { error: "Could not save the key. Try again." });
 }
 
 Deno.serve(async (req: Request) => {
@@ -85,7 +128,7 @@ Deno.serve(async (req: Request) => {
   if (req.method !== "POST") return reply(405, { error: "Use POST." });
 
   const team = req.headers.get("x-casebook-team") ?? "";
-  if (!TEAM_CODE.test(team)) return reply(403, { error: "Join a team (the dot at the top of the page) to use the AI helper." });
+  if (!TEAM_CODE.test(team)) return reply(403, { error: "Join a team (Settings, at the top right) to use the AI helper." });
 
   let body: Payload;
   try {
@@ -93,16 +136,19 @@ Deno.serve(async (req: Request) => {
   } catch {
     return reply(400, { error: "The request was not readable." });
   }
-  const makePrompt = TASKS[String(body?.task)];
+  const task = String(body?.task);
+  if (task === "key_info" || task === "key_set" || task === "key_clear") return await manageKey(task, team, body);
+  const makePrompt = TASKS[task];
   if (!makePrompt) return reply(400, { error: "Unknown task." });
 
-  const key = Deno.env.get("OPENAI_API_KEY");
-  if (!key) return reply(503, { error: "The AI helper is not set up yet: add OPENAI_API_KEY in Supabase, Edge Functions, Secrets." });
+  const stored = await rpc("casebook_key_get", { p_team: team });
+  if (!stored.ok) return reply(500, { error: "Could not read the team's key. Try again in a moment." });
+  const key = typeof stored.data === "string" ? stored.data : "";
+  if (!key) return reply(412, { error: "Your team has no OpenAI API key yet. Add one in Settings.", need_key: true });
 
   const used = await countCall(team);
-  if (!used) return reply(500, { error: "Could not check today's AI use. Try again in a moment." });
-  if (used.team > TEAM_DAILY_LIMIT) return reply(429, { error: `Your team has used today's ${TEAM_DAILY_LIMIT} AI requests. Try again tomorrow.` });
-  if (used.all > ALL_DAILY_LIMIT) return reply(429, { error: "The AI helper has reached today's limit. Try again tomorrow." });
+  if (used === null) return reply(500, { error: "Could not check today's AI use. Try again in a moment." });
+  if (used > TEAM_DAILY_LIMIT) return reply(429, { error: `Your team has used today's ${TEAM_DAILY_LIMIT} AI requests. Try again tomorrow.` });
 
   const ai = await fetch("https://api.openai.com/v1/chat/completions", {
     method: "POST",
@@ -117,7 +163,7 @@ Deno.serve(async (req: Request) => {
   });
   if (!ai.ok) {
     console.error("OpenAI", ai.status, (await ai.text()).slice(0, 500));
-    const error = ai.status === 401 ? "OpenAI refused the key. Check OPENAI_API_KEY in Supabase."
+    const error = ai.status === 401 ? "OpenAI refused your team's key. Replace it in Settings."
       : ai.status === 429 ? "OpenAI is busy or the account is out of credit. Try again in a minute."
       : "The AI helper could not answer. Try again.";
     return reply(502, { error });

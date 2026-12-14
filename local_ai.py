@@ -1,0 +1,114 @@
+"""The AI helper when the site runs on your own computer with run.py.
+
+run.py reads OPENAI_API_KEY from this computer (the same way mp1.py does) and answers the page's
+AI requests itself, so the key never leaves the computer and never reaches the web page.
+On GitHub Pages there is no run.py: there the page uses the Supabase function instead, with the
+key each team adds in Settings.
+
+The instructions to the model are the same as in supabase/functions/casebook-ai/index.ts.
+Change both together.
+"""
+import json
+import os
+import subprocess
+import urllib.error
+import urllib.request
+
+MODEL = "gpt-6-luna"
+OPENAI_URL = "https://api.openai.com/v1/chat/completions"
+WAIT_SECONDS = 120
+
+VOICE = ("You help a high school Ethics Bowl team prepare a case. Write plain, clear English that a "
+         "16-year-old understands. Be concrete and fair, and do not invent facts about the case beyond what is "
+         "given. Answer only with a JSON object in the shape asked for.")
+
+
+def load_key():
+    """OPENAI_API_KEY from the environment, or from .zshrc when PyCharm's Run button skips it."""
+    key = os.environ.get("OPENAI_API_KEY", "").strip()
+    if key:
+        return key
+    try:
+        result = subprocess.run(["/bin/zsh", "-lic", "printenv OPENAI_API_KEY"],
+                                capture_output=True, text=True, timeout=10, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def clip(value, n):
+    return str("" if value is None else value)[:n]
+
+
+def make_prompt(task, p):
+    """The instructions for one task, filled in with the text the page sent. None for an unknown task."""
+    if task == "define":
+        return (f"Case: {clip(p.get('case_title'), 200)}\n"
+                f"Passage where the words appear:\n\"\"\"{clip(p.get('context'), 4000)}\"\"\"\n"
+                f"Words to explain: \"{clip(p.get('term'), 200)}\"\n"
+                'Return {"term": the words as given, "definition": what they mean, in 1 to 3 sentences, '
+                '"in_this_case": 1 or 2 sentences on why they matter for this case}.')
+    if task == "stress":
+        chain = p.get("chain") if isinstance(p.get("chain"), list) else []
+        steps = "\n".join(f"{i + 1}. {clip(s, 600)}" for i, s in enumerate(chain[:20])) or "(no steps written yet)"
+        return (f"Case: {clip(p.get('case_title'), 200)}\n"
+                f"Case text:\n\"\"\"{clip(p.get('case_text'), 8000)}\"\"\"\n"
+                f"Our team's position: \"{clip(p.get('position'), 1500) or '(not written yet)'}\"\n"
+                f"Our logic chain, step by step:\n{steps}\n"
+                f"What we think is the strongest point against us: \"{clip(p.get('against'), 1500) or '(not written yet)'}\"\n\n"
+                "Stress-test this argument the way a sharp opposing team and the judges would. Check whether each "
+                "step follows from the ones before it, what each step quietly assumes, and whether the steps really "
+                "lead to the position.\n"
+                "Return {\n"
+                ' "verdict": one sentence on how well the argument holds up,\n'
+                ' "weak_links": [{"step": the step number, or 0 if it is about the position or a missing step, '
+                '"problem": what is wrong, unsupported or missing, "fix": how to repair it}] (2 to 4 items, most serious first),\n'
+                ' "objections": [{"objection": a strong objection, "view": the ethical framework or perspective it comes from, '
+                '"answer": a short hint on how the team could reply}] (2 or 3 items),\n'
+                ' "judge_questions": [2 or 3 questions a judge is likely to ask]\n'
+                "}")
+    if task == "alternatives":
+        label = f" (answer: {clip(p.get('label'), 80)})" if p.get("label") else ""
+        complaint = clip(p.get("complaint"), 800) or "They did not say. Make it stronger and clearer."
+        return (f"Case: {clip(p.get('case_title'), 200)}\n"
+                f"Discussion question: \"{clip(p.get('question'), 800)}\"\n"
+                f"This passage argues from the view of {clip(p.get('who'), 200)}{label}:\n"
+                f"\"\"\"{clip(p.get('passage'), 3000)}\"\"\"\n"
+                f"The team selected these words: \"{clip(p.get('selected'), 1500)}\"\n"
+                f"What the team is not satisfied with: \"{complaint}\"\n\n"
+                "Write 3 different replacements for the selected words only. Each must read naturally in place of "
+                "the selected words, keep the same ethical framework unless the team's complaint asks for a different "
+                "one, and take a different approach from the other two.\n"
+                'Return {"options": [{"text": the replacement words, "why": one short sentence on what this option '
+                "does differently}]}.")
+    return None
+
+
+def answer(body, key):
+    """Run one task for the page. Returns (HTTP status, JSON-ready reply)."""
+    if not key:
+        return 503, {"error": "No OpenAI key on this computer. Set OPENAI_API_KEY in your shell profile and restart run.py."}
+    prompt = make_prompt(str(body.get("task")), body) if isinstance(body, dict) else None
+    if prompt is None:
+        return 400, {"error": "Unknown task."}
+    request = urllib.request.Request(OPENAI_URL, method="POST", headers={
+        "Authorization": f"Bearer {key}", "Content-Type": "application/json"}, data=json.dumps({
+            "model": MODEL, "reasoning_effort": "low", "response_format": {"type": "json_object"},
+            "max_completion_tokens": 4000,
+            "messages": [{"role": "system", "content": VOICE}, {"role": "user", "content": prompt}]}).encode())
+    try:
+        with urllib.request.urlopen(request, timeout=WAIT_SECONDS) as resp:
+            data = json.load(resp)
+    except urllib.error.HTTPError as e:
+        print(f"OpenAI answered {e.code}")                 # never print the key or the reply body
+        if e.code == 401:
+            return 502, {"error": "OpenAI refused the key on this computer. Check OPENAI_API_KEY."}
+        if e.code == 429:
+            return 502, {"error": "OpenAI is busy or the account is out of credit. Try again in a minute."}
+        return 502, {"error": "The AI helper could not answer. Try again."}
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return 502, {"error": "Could not reach OpenAI. Check the internet connection and try again."}
+    try:
+        return 200, {"result": json.loads(data["choices"][0]["message"]["content"])}
+    except (KeyError, IndexError, TypeError, ValueError):
+        return 502, {"error": "The AI answer was not readable. Try again."}
