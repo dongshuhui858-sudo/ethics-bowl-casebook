@@ -70,17 +70,28 @@ def make_prompt(task, p):
     if task == "alternatives":
         label = f" (answer: {clip(p.get('label'), 80)})" if p.get("label") else ""
         complaint = clip(p.get("complaint"), 800) or "They did not say. Make it stronger and clearer."
+        quote = (f"Its supporting quote: \"{clip(p.get('quote'), 600)}\" ({clip(p.get('quote_source'), 200)})\n"
+                 if p.get("quote") else "")
         return (f"Case: {clip(p.get('case_title'), 200)}\n"
                 f"Discussion question: \"{clip(p.get('question'), 800)}\"\n"
                 f"This passage argues from the view of {clip(p.get('who'), 200)}{label}:\n"
                 f"\"\"\"{clip(p.get('passage'), 3000)}\"\"\"\n"
+                f"{quote}"
                 f"The team selected these words: \"{clip(p.get('selected'), 1500)}\"\n"
                 f"What the team is not satisfied with: \"{complaint}\"\n\n"
                 "Write 3 different replacements for the selected words only. Each must read naturally in place of "
                 "the selected words, keep the same ethical framework unless the team's complaint asks for a different "
-                "one, and take a different approach from the other two.\n"
+                "one, and take a different approach from the other two. Whatever view an option argues from, it must "
+                "still reach the same answer to the discussion question as the passage does now.\n"
+                "For each option, also name the thinker or ethical framework the whole passage argues from once the "
+                "new words are in: the same as now unless the option changes it. If the option changes it, also "
+                "rewrite the whole passage so that all of it argues from the new view and uses the new words; otherwise "
+                "give null for the passage. If the option changes it, or the supporting quote no longer fits, give a "
+                "short quote that supports the passage, but only a quote you are certain is real and exactly worded, "
+                "with who said it and the work it comes from. If you are not certain, give null.\n"
                 'Return {"options": [{"text": the replacement words, "why": one short sentence on what this option '
-                "does differently}]}.")
+                'does differently, "who": the thinker or framework, "passage": null or the whole rewritten passage, '
+                '"quote": null or {"text": the exact quote, "by": who said it, "source": the work it comes from}}]}.')
     return None
 
 

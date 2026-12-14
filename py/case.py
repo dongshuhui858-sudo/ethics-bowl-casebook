@@ -654,14 +654,15 @@ async def run_rework(token, sel, complaint):
     ci = page["ci"]
     c = CASES[ci]
     if sel["f"] == "dialectic":
-        question, who, label = c["question"], "a dialectical view that takes something from both sides", ""
+        question, who, label, quote = c["question"], "a dialectical view that takes something from both sides", "", None
     else:
-        qi, side = re.match(r"q(\d+)-(a|b)$", sel["f"]).groups()
-        q = c["questions"][int(qi)]
-        s = q["side_a" if side == "a" else "side_b"]
-        question, who, label = q["question"], s["who"], s["label"]
+        qi = int(re.match(r"q(\d+)-", sel["f"]).group(1))
+        question, label = c["questions"][qi]["question"], side_data(sel["f"])["label"]
+        who, quote = side_parts(sel["f"])
     result, err = await ai.ask("alternatives", case_title=c["title"], question=question, who=who, label=label,
-                               passage=side_text(sel["f"]), selected=sel["q"], complaint=complaint)
+                               passage=side_text(sel["f"]), selected=sel["q"], complaint=complaint,
+                               quote=quote["text"] if quote else "",
+                               quote_source=(quote.get("source") or "") if quote else "")
     if not still_open(token):
         return
     real(pop.querySelector("[data-pop=suggest]")).disabled = False
@@ -672,10 +673,30 @@ async def run_rework(token, sel, complaint):
     if not options:
         pop_body(error_html("The AI helper did not suggest anything. Try again."))
         return
-    page["pop"]["options"] = [ai.text_of(o.get("text")) for o in options]
-    pop_body('<p class="pick">Choose one to replace the words you selected.</p>' + "".join(
-        f'<button class="opt" data-pop="use" data-n="{i}"><span>{esc(ai.text_of(o.get("text")))}</span>'
-        f'<small>{esc(ai.text_of(o.get("why"), 300))}</small></button>' for i, o in enumerate(options)))
+    page["pop"]["options"] = [option_of(o) for o in options]
+    side = sel["f"] != "dialectic"
+    html = ""
+    for i, o in enumerate(page["pop"]["options"]):
+        extra = ""
+        if side and o["who"] and not same_thinker(o["who"], who):
+            whole = " The rest of the side is rewritten to match." if o["passage"] else ""
+            extra += f'<small class="ow">Now argues from {esc(o["who"])}, not {esc(who)}.{whole}</small>'
+        if side and o["quote"]:
+            extra += f'<small class="oq">&ldquo;{esc(o["quote"]["text"])}&rdquo; {esc(o["quote"]["by"] or o["who"] or who)}</small>'
+        html += (f'<button class="opt" data-pop="use" data-n="{i}"><span>{esc(o["text"])}</span>{extra}'
+                 f'<small>{esc(o["why"])}</small></button>')
+    pop_body('<p class="pick">Choose one to replace the words you selected.</p>' + html)
+
+
+def option_of(o):
+    """One suggested option, cleaned up: its words, why, the thinker it argues from, and a quote or None."""
+    q = o.get("quote")
+    quote = None
+    if isinstance(q, dict) and ai.text_of(q.get("text")):
+        quote = {"text": ai.text_of(q.get("text"), 600), "by": ai.text_of(q.get("by"), 120),
+                 "source": ai.text_of(q.get("source"), 200), "ai": True}
+    return {"text": ai.text_of(o.get("text")), "why": ai.text_of(o.get("why"), 300),
+            "who": ai.text_of(o.get("who"), 120), "passage": ai.text_of(o.get("passage"), 3000), "quote": quote}
 
 
 def suggest():
@@ -692,17 +713,38 @@ def use_option(n):
     if p is None or p.get("ci") != page["ci"]:
         close_pop()
         return
-    sel, choice = p["sel"], p["options"][n]
-    text = side_text(sel["f"])
+    sel, option = p["sel"], p["options"][n]
+    f, choice = sel["f"], option["text"]
+    text = side_text(f)
     s = sel["s"] if text[sel["s"]:sel["e"]] == sel["q"] else text.find(sel["q"])
     if s < 0:
         pop_body(error_html("Someone changed these words meanwhile. Select them again."))
         return
     edits = load(key_sides(page["ci"]), {})
-    edits[sel["f"]] = text[:s] + choice + text[s + len(sel["q"]):]
+    moved = False
+    if f != "dialectic":
+        # A new idea can mean a new thinker: then the old quote, by someone else, has to go too.
+        who, _ = side_parts(f, edits)
+        moved = bool(option["who"]) and not same_thinker(option["who"], who)
+        back = moved and same_thinker(option["who"], side_data(f)["who"])
+        if back:                                     # back to the case set's own thinker and quote
+            edits.pop(f + ".who", None)
+            edits.pop(f + ".quote", None)
+        elif moved:
+            edits[f + ".who"] = option["who"]
+            edits[f + ".quote"] = {}
+        if option["quote"]:
+            edits[f + ".quote"] = option["quote"]
+    if moved and option["passage"]:
+        # A new thinker: the whole side is rewritten so all of it argues from the new view.
+        edits[f] = option["passage"]
+        lit = (0, len(option["passage"]))
+    else:
+        edits[f] = text[:s] + choice + text[s + len(sel["q"]):]
+        lit = (s, s + len(choice))
     save(key_sides(page["ci"]), edits)
     close_pop()
-    page["flash"] = (sel["f"], s, s + len(choice))      # light up the new words once
+    page["flash"] = (f, *lit)                           # light up the new words once
     page["instant"] = True
     render_sides()
 
@@ -773,6 +815,38 @@ def original_side(f):
     return c["questions"][int(qi)]["side_a" if side == "a" else "side_b"]["argument"]
 
 
+def side_data(f):
+    """The case set's own side for 'q0-a' and the like; None for the dialectical view."""
+    m = re.match(r"q(\d+)-(a|b)$", f)
+    if not m:
+        return None
+    return CASES[page["ci"]]["questions"][int(m.group(1))]["side_a" if m.group(2) == "a" else "side_b"]
+
+
+def side_parts(f, edits=None):
+    """(who, quote) for a side as the team left it. A rework can change the thinker the side argues from
+    and its quote ('q0-a.who', 'q0-a.quote'). quote is {'text', 'by', 'source', 'ai'} or None."""
+    s = side_data(f)
+    if s is None:
+        return "", None
+    edits = load(key_sides(page["ci"]), {}) if edits is None else edits
+    who = str(edits.get(f + ".who") or "").strip() or s["who"]
+    if f + ".quote" in edits:            # {} means the rework took the old quote away
+        q = edits[f + ".quote"]
+        quote = q if isinstance(q, dict) and str(q.get("text", "")).strip() else None
+    elif s.get("quote"):
+        quote = {"text": s["quote"], "by": s["who"], "source": s.get("source", ""), "ai": False}
+    else:
+        quote = None
+    return who, quote
+
+
+def same_thinker(a, b):
+    """'Locke' and 'John Locke' are the same thinker; 'Locke' and 'Mill' are not."""
+    a, b = (re.sub(r"[^a-z ]", "", str(x).lower()).strip() for x in (a, b))
+    return bool(a) and bool(b) and (a == b or a in b or b in a)
+
+
 def side_text(f, edits=None):
     """A side as the team last left it: reworked with the AI helper, or the original."""
     edits = load(key_sides(page["ci"]), {}) if edits is None else edits
@@ -797,12 +871,20 @@ def edited_line(f, edits, rows):
             f'<button data-restore="{f}">Restore original</button></div>')
 
 
+def quote_html(quote, who):
+    if not quote:
+        return ""
+    by, src = quote.get("by") or who, quote.get("source") or ""
+    check = ('<em class="aiq">Suggested by the AI helper. Check the exact words and the source before '
+             'you quote it in a round.</em>' if quote.get("ai") else "")
+    return (f'<blockquote>&ldquo;{esc(quote["text"])}&rdquo;<span>{esc(by)}{", " + esc(src) if src else ""}</span>'
+            f'{check}</blockquote>')
+
+
 def side_html(s, cls, f, edits, rows):
-    quote = ""
-    if s.get("quote"):
-        quote = f'<blockquote>&ldquo;{esc(s["quote"])}&rdquo;<span>{esc(s["who"])}, {esc(s["source"])}</span></blockquote>'
-    return (f'<div class="side {cls}"><h3>{esc(s["label"])}</h3><div class="who">{esc(s["who"])}</div>'
-            f'{side_para(f, edits)}{edited_line(f, edits, rows)}{quote}</div>')
+    who, quote = side_parts(f, edits)
+    return (f'<div class="side {cls}"><h3>{esc(s["label"])}</h3><div class="who">{esc(who)}</div>'
+            f'{side_para(f, edits)}{edited_line(f, edits, rows)}{quote_html(quote, who)}</div>')
 
 
 def reveal(entries, observer):
@@ -1138,10 +1220,12 @@ def on_notes_click(event):
 
 def on_sides_click(event):
     b = real(event.target.closest("[data-restore]"))
-    if b is None or not window.confirm("Put back the original text of this side?"):
+    if b is None or not window.confirm("Put back the original text of this side, with its own thinker and quote?"):
         return
     edits = load(key_sides(page["ci"]), {})
-    edits.pop(b.dataset.restore, None)
+    f = b.dataset.restore
+    for k in (f, f + ".who", f + ".quote"):
+        edits.pop(k, None)
     save(key_sides(page["ci"]), edits)
     y = window.scrollY
     page["instant"] = True
