@@ -33,6 +33,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.send_header("Cache-Control", "no-cache")
         super().end_headers()
 
+    # Python's server prints every request in red (PyCharm shows its error stream in red), which
+    # looks like an error when it is not. Print only files the site asked for and did not find.
+    def log_request(self, code="-", size="-"):
+        if str(code).isdigit() and int(code) == 404 and not self.path.startswith("/favicon.ico"):
+            print(f"Not found: {self.path}")
+
+    def log_message(self, format, *args):
+        pass
+
     def _send_json(self, status, data):
         body = json.dumps(data).encode()
         self.send_response(status)
@@ -77,6 +86,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 class Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
     allow_reuse_address = True
     daemon_threads = True               # an AI answer takes a few seconds; keep serving pages meanwhile
+
+    def handle_error(self, request, client_address):
+        # Opening another page while one is still loading makes the browser drop the files it no
+        # longer needs. That is normal, so it is not printed as a long error.
+        if isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)):
+            return
+        super().handle_error(request, client_address)
 
 
 def option(name):
