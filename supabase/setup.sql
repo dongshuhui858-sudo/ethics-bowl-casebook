@@ -54,3 +54,35 @@ create policy "team removes its rows" on public.casebook_items
   for delete to anon using (team = public.casebook_team());
 
 grant select, insert, update, delete on public.casebook_items to anon;
+
+-- ---------------------------------------------------------------------
+-- The AI helper (supabase/functions/casebook-ai) counts its requests here,
+-- so each team, and everyone together, stays under a daily limit.
+-- Only the function itself (service_role) can touch this.
+
+create table if not exists public.casebook_ai_usage (
+  day   date not null default current_date,
+  team  text not null,
+  calls int  not null default 0,
+  primary key (day, team)
+);
+alter table public.casebook_ai_usage enable row level security;
+
+create or replace function public.casebook_ai_tick(p_team text) returns json
+language plpgsql
+set search_path = ''
+as $$
+declare
+  team_calls int;
+  all_calls int;
+begin
+  insert into public.casebook_ai_usage as u (day, team, calls) values (current_date, p_team, 1)
+  on conflict (day, team) do update set calls = u.calls + 1
+  returning u.calls into team_calls;
+  select coalesce(sum(calls), 0) into all_calls from public.casebook_ai_usage where day = current_date;
+  return json_build_object('team', team_calls, 'all', all_calls);
+end
+$$;
+
+revoke all on function public.casebook_ai_tick(text) from public, anon, authenticated;
+grant execute on function public.casebook_ai_tick(text) to service_role;

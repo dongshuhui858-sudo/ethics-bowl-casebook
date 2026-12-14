@@ -1,32 +1,40 @@
 """Case page with three sections, switched from the dial at the bottom of the page.
 
-Case text:  read the case, select words, mark them (key fact, tension, question), write margin notes.
+Case text:  read the case, select words, mark them (key fact, tension, question), write margin notes,
+            or ask the AI helper to define them and save the definition as a key term.
 Both sides: each discussion question with one side on the left and one on the right,
-            ending in a dialectical view, in the manner of the Both Sides site.
-Notes:      everything you marked in the text, plus your team's own thinking.
+            ending in a dialectical view. Select words in a side and ask the AI helper for other
+            ways to put them; choose one and it replaces the words for the whole team.
+Notes:      everything you marked, your team's position, the logic chain behind it, and a stress test
+            in which the AI helper looks for the weak links.
 """
+import asyncio
 import math
 import re
 import time
 import random
+from datetime import datetime, timezone
 
 from pyscript import document, window
 from pyscript.ffi import create_proxy, to_js
 
+import ai
 import sync
 from data import CASES
-from common import (pad, esc, cover_html, load, save, add_tilt,
-                    key_highlights, key_own_text, key_version, key_notes, key_official)
+from common import (real, pad, esc, cover_html, load, save, add_tilt, key_highlights, key_own_text,
+                    key_version, key_notes, key_official, key_chain, key_sides, key_stress)
 from importer import setup_import
 
-TYPES = [("fact", "Key fact"), ("tension", "Tension"), ("question", "Question")]
-TYPE_NAME = dict(TYPES)
-COLOUR = {"fact": "var(--fact)", "tension": "var(--tension)", "question": "var(--question)"}
+TYPES = [("fact", "Key fact"), ("tension", "Tension"), ("question", "Question")]   # marks you choose
+ALL_TYPES = TYPES + [("term", "Key term")]                                          # plus saved definitions
+TYPE_NAME = dict(ALL_TYPES)
+COLOUR = {"fact": "var(--fact)", "tension": "var(--tension)", "question": "var(--question)", "term": "var(--term)"}
 NOTE_FIELDS = [("stand", "Where our team lands"), ("against", "The strongest point against us"),
                ("judges", "Questions we expect from the judges")]
 REDUCE = window.matchMedia("(prefers-reduced-motion: reduce)").matches
 
-page = {"ci": 0, "tab": "text", "last_case": -1, "pending_focus": None, "selection": None, "wait": None}
+page = {"ci": 0, "tab": "text", "last_case": -1, "pending_focus": None, "selection": None, "wait": None,
+        "pop": None, "flash": None, "instant": False}
 proxies = []                      # keep every proxy alive for as long as the page is open
 
 
@@ -37,7 +45,7 @@ def proxy(fn):
 
 
 def el(id_):
-    return document.getElementById(id_)
+    return real(document.getElementById(id_))
 
 
 # ---------- reading the address: #c03, #c03-sides, #c03-notes ----------
@@ -76,10 +84,23 @@ def paragraphs():
     return CASES[page["ci"]]["text"]
 
 
+def get_chain():
+    return load(key_chain(page["ci"]), [])
+
+
 def count_notes():
     ci = page["ci"]
     written = [v for v in load(key_notes(ci), {}).values() if v and v.strip()]
-    return len(get_marks("retold")) + len(get_marks("own")) + len(written)
+    steps = [st for st in get_chain() if st.get("s", "").strip()]
+    return len(get_marks("retold")) + len(get_marks("own")) + len(written) + len(steps)
+
+
+def new_id():
+    return f"{int(time.time() * 1000):x}{random.randint(0, 0xffff):04x}"
+
+
+def now_iso():
+    return datetime.now(timezone.utc).isoformat()
 
 
 def update_notes_tab():
@@ -118,6 +139,7 @@ def render(*_):
     center_track()
     update_notes_tab()
     hide_tool()
+    close_pop()
     {"text": render_text, "sides": render_sides, "notes": render_notes}[tab]()
     if ci != page["last_case"]:
         window.scrollTo(0, 0)
@@ -207,7 +229,7 @@ def render_text():
     source = "" if v == "own" else '<span class="sc">Retold version</span>'
     paste_label = "Edit text" if v == "own" else "Paste text"
     back = ""
-    legend = "".join(f'<span><i style="background:{COLOUR[k]}"></i>{name}</span>' for k, name in TYPES)
+    legend = "".join(f'<span><i style="background:{COLOUR[k]}"></i>{name}</span>' for k, name in ALL_TYPES)
     body = "".join(f'<p data-i="{i}">{markup(t, [m for m in marks if m["p"] == i])}</p>' for i, t in enumerate(ps))
     el("p-text").innerHTML = f"""<div class="reader">
       <div class="srcbar">{source}<button id="pasteBtn">{paste_label}</button>{back}
@@ -229,7 +251,7 @@ def render_text():
     if page["pending_focus"]:
         target = page["pending_focus"]
         page["pending_focus"] = None
-        mk = document.querySelector(f'#text mark[data-id="{target}"]')
+        mk = real(document.querySelector(f'#text mark[data-id="{target}"]'))
         if mk:
             mk.scrollIntoView(to_js({"block": "center"}))
             focus_note(target)
@@ -289,7 +311,7 @@ def layout_margin(*_):
     top0 = box.getBoundingClientRect().top + window.scrollY
     prev = 0
     for card in cards:
-        mk = document.querySelector(f'#text mark[data-id="{card.dataset.id}"]')
+        mk = real(document.querySelector(f'#text mark[data-id="{card.dataset.id}"]'))
         want = (mk.getBoundingClientRect().top + window.scrollY - top0 - 10) if mk else prev
         top = max(want, prev)
         card.style.top = f"{top}px"
@@ -300,8 +322,8 @@ def layout_margin(*_):
 def focus_note(mark_id):
     for x in document.querySelectorAll(".mnote.focus, mark.focus"):
         x.classList.remove("focus")
-    card = document.querySelector(f'.mnote[data-id="{mark_id}"]')
-    mk = document.querySelector(f'#text mark[data-id="{mark_id}"]')
+    card = real(document.querySelector(f'.mnote[data-id="{mark_id}"]'))
+    mk = real(document.querySelector(f'#text mark[data-id="{mark_id}"]'))
     if mk:
         mk.classList.add("focus")
     if card:
@@ -320,7 +342,7 @@ def flush_margin(*_):
     ta = pending["card"]
     if ta is None:
         return
-    v, mark_id = version(), ta.closest(".mnote").dataset.id
+    v, mark_id = version(), real(ta.closest(".mnote")).dataset.id
     marks = get_marks(v)
     for m in marks:
         if m["id"] == mark_id:
@@ -333,7 +355,7 @@ flush_margin_proxy = proxy(flush_margin)
 
 
 def on_margin_input(event):
-    ta = event.target.closest("textarea")
+    ta = real(event.target.closest("textarea"))
     if ta is None:
         return
     autosize(ta)
@@ -345,7 +367,7 @@ def on_margin_input(event):
 
 
 def on_margin_click(event):
-    b = event.target.closest("[data-del]")
+    b = real(event.target.closest("[data-del]"))
     if b is None:
         return
     v = version()
@@ -355,13 +377,13 @@ def on_margin_click(event):
 
 
 def on_mark_click(event):
-    mk = event.target.closest("mark")
+    mk = real(event.target.closest("mark"))
     if mk:
         focus_note(mk.dataset.id)
 
 
 def on_mark_key(event):
-    mk = event.target.closest("mark")
+    mk = real(event.target.closest("mark"))
     if mk and event.key == "Enter":
         focus_note(mk.dataset.id)
 
@@ -398,8 +420,11 @@ def hide_tool(*_):
 
 
 def paragraph_of(node):
+    """The paragraph a selection is in: a case paragraph, or on Both sides a side's text."""
     e = node if node.nodeType == 1 else node.parentElement
-    return e.closest("#text p[data-i]") if e else None
+    if e is None:
+        return None
+    return real(e.closest("#text p[data-i]" if page["tab"] == "text" else "#p-sides p[data-f]"))
 
 
 def offset_in(par, node, offset):
@@ -435,8 +460,16 @@ def snap_to_words(text, a, b):
     return a, b
 
 
+def overlaps_mark(sel):
+    return any(m["p"] == sel["p"] and sel["s"] < m["e"] and sel["e"] > m["s"] for m in get_marks(version()))
+
+
+DEFINE_BTN = '<button data-ai="define"><span class="spark" aria-hidden="true">&#10022;</span>Define</button>'
+REWORK_BTN = '<button data-ai="rework"><span class="spark" aria-hidden="true">&#10022;</span>Rework&hellip;</button>'
+
+
 def on_select(*_):
-    if page["tab"] != "text":
+    if page["tab"] not in ("text", "sides"):
         return
     sel = window.getSelection()
     if sel.rangeCount == 0 or sel.isCollapsed:
@@ -449,20 +482,23 @@ def on_select(*_):
         return
     rect = r.getBoundingClientRect()
     if not pa.isSameNode(pb):
-        show_message("Select inside one paragraph to mark it.", rect)
+        show_message("Select inside one paragraph.", rect)
         return
-    p = int(pa.dataset.i)
-    text = paragraphs()[p]
+    on_sides = page["tab"] == "sides"
+    text = side_text(pa.dataset.f) if on_sides else paragraphs()[int(pa.dataset.i)]
     a, b = snap_to_words(text, offset_in(pa, r.startContainer, r.startOffset), offset_in(pa, r.endContainer, r.endOffset))
     if b - a < 2:
         hide_tool()
         return
-    if any(m["p"] == p and a < m["e"] and b > m["s"] for m in get_marks(version())):
-        show_message("Part of this is already marked. Click the mark to edit its note.", rect)
-        return
-    page["selection"] = {"p": p, "s": a, "e": b}
-    tool.innerHTML = "".join(f'<button data-k="{k}"><i style="background:{COLOUR[k]}"></i>{name}</button>'
-                             for k, name in TYPES)
+    if on_sides:
+        page["selection"] = {"f": pa.dataset.f, "s": a, "e": b, "q": text[a:b]}
+        tool.innerHTML = DEFINE_BTN + REWORK_BTN
+    else:
+        page["selection"] = {"p": int(pa.dataset.i), "s": a, "e": b, "q": text[a:b]}
+        # Words already marked can still be defined, but not marked twice.
+        marks = "" if overlaps_mark(page["selection"]) else "".join(
+            f'<button data-k="{k}"><i style="background:{COLOUR[k]}"></i>{name}</button>' for k, name in TYPES)
+        tool.innerHTML = marks + ('<span class="sep" aria-hidden="true"></span>' if marks else "") + DEFINE_BTN
     place_tool(rect)
 
 
@@ -492,16 +528,26 @@ def on_tool_mousedown(event):
 
 
 def on_tool_click(event):
-    b = event.target.closest("[data-k]")
+    b = real(event.target.closest("[data-k], [data-ai]"))
     chosen = page["selection"]
     if b is None or chosen is None:
         return
+    task = b.getAttribute("data-ai")
+    if task:
+        window.getSelection().removeAllRanges()
+        hide_tool()
+        (open_define if task == "define" else open_rework)(chosen)
+        return
+    add_mark(chosen, b.dataset.k, "")
+
+
+def add_mark(chosen, kind, note):
     v = version()
     marks = get_marks(v)
     text = paragraphs()[chosen["p"]]
-    new_id = f"{int(time.time() * 1000):x}{random.randint(0, 0xffff):04x}"
-    marks.append({"id": new_id, "p": chosen["p"], "s": chosen["s"], "e": chosen["e"], "k": b.dataset.k,
-                  "q": text[chosen["s"]:chosen["e"]], "n": "", "t": int(time.time()), "by": sync.my_name()})
+    mid = new_id()
+    marks.append({"id": mid, "p": chosen["p"], "s": chosen["s"], "e": chosen["e"], "k": kind,
+                  "q": text[chosen["s"]:chosen["e"]], "n": note, "t": int(time.time()), "by": sync.my_name()})
     if not set_marks(v, marks):
         show_message("This browser blocked saving, so marks will not be kept.", tool.getBoundingClientRect())
         return
@@ -509,7 +555,175 @@ def on_tool_click(event):
     hide_tool()
     render_text()
     update_notes_tab()
-    focus_note(new_id)
+    focus_note(mid)
+
+
+# =====================================================================
+# The AI helper's card: a definition, or options for reworking a side
+# =====================================================================
+
+pop = document.createElement("div")
+pop.className = "aipop"
+pop.id = "aipop"
+pop.hidden = True
+pop.setAttribute("role", "dialog")
+pop.setAttribute("aria-live", "polite")
+document.body.appendChild(pop)
+
+THINKING = '<div class="thinking" aria-label="Thinking"><i></i><i></i><i></i></div>'
+
+
+def show_pop(kind, title, html, **extra):
+    """Open the card. Each opening gets a new token, so a late answer for an earlier card is ignored."""
+    token = new_id()
+    page["pop"] = {"kind": kind, "token": token, **extra}
+    pop.innerHTML = (f'<div class="ph"><span class="eyebrow"><span class="spark" aria-hidden="true">&#10022;</span>'
+                     f'{esc(title)}</span><button class="x" data-pop="close" aria-label="Close">&times;</button></div>{html}')
+    pop.hidden = False
+    return token
+
+
+def pop_body(html):
+    body = real(pop.querySelector(".pbody"))
+    if body is not None:
+        body.innerHTML = html
+
+
+def still_open(token):
+    return page["pop"] is not None and page["pop"]["token"] == token and not pop.hidden
+
+
+def close_pop(*_):
+    page["pop"] = None
+    pop.hidden = True
+    pop.innerHTML = ""
+
+
+def error_html(message):
+    return f'<p class="aierr">{esc(message)}</p>'
+
+
+# --- Define ---
+
+def open_define(sel):
+    on_sides = "f" in sel
+    context = side_text(sel["f"]) if on_sides else paragraphs()[sel["p"]]
+    token = show_pop("define", "Define", f'<h3 class="term">{esc(sel["q"])}</h3><div class="pbody">{THINKING}</div>',
+                     sel=dict(sel), ci=page["ci"], v=None if on_sides else version())
+    asyncio.ensure_future(run_define(token, sel, context))
+
+
+async def run_define(token, sel, context):
+    result, err = await ai.ask("define", case_title=CASES[page["ci"]]["title"], term=sel["q"], context=context)
+    if not still_open(token):
+        return
+    if err:
+        pop_body(error_html(err))
+        return
+    meaning, here = ai.text_of(result.get("definition")), ai.text_of(result.get("in_this_case"))
+    page["pop"]["note"] = meaning + (f"\n\nIn this case: {here}" if here else "")
+    can_save = "p" in sel and not overlaps_mark(sel)
+    pop_body(f'<p>{esc(meaning)}</p>'
+             + (f'<p class="here"><b>In this case.</b> {esc(here)}</p>' if here else "")
+             + ('<div class="pact"><button class="btn primary" data-pop="save-term">Save as key term</button></div>'
+                if can_save else ""))
+
+
+def save_term():
+    p = page["pop"]
+    if p is None or p.get("ci") != page["ci"] or p.get("v") != version() or page["tab"] != "text":
+        close_pop()
+        return
+    close_pop()
+    add_mark(p["sel"], "term", p.get("note", ""))
+
+
+# --- Rework a side ---
+
+def open_rework(sel):
+    show_pop("rework", "Rework", f"""<blockquote>{esc(sel["q"])}</blockquote>
+      <label class="rwl" for="rwWhy">What isn't right about it?</label>
+      <textarea id="rwWhy" rows="2" placeholder="Optional. For example: too vague, wrong philosopher, misses the consent issue"></textarea>
+      <div class="pact"><button class="btn primary" data-pop="suggest">Suggest options</button></div>
+      <div class="pbody"></div>""", sel=dict(sel), ci=page["ci"])
+    el("rwWhy").focus()
+
+
+async def run_rework(token, sel, complaint):
+    ci = page["ci"]
+    c = CASES[ci]
+    if sel["f"] == "dialectic":
+        question, who, label = c["question"], "a dialectical view that takes something from both sides", ""
+    else:
+        qi, side = re.match(r"q(\d+)-(a|b)$", sel["f"]).groups()
+        q = c["questions"][int(qi)]
+        s = q["side_a" if side == "a" else "side_b"]
+        question, who, label = q["question"], s["who"], s["label"]
+    result, err = await ai.ask("alternatives", case_title=c["title"], question=question, who=who, label=label,
+                               passage=side_text(sel["f"]), selected=sel["q"], complaint=complaint)
+    if not still_open(token):
+        return
+    real(pop.querySelector("[data-pop=suggest]")).disabled = False
+    if err:
+        pop_body(error_html(err))
+        return
+    options = [o for o in ai.list_of(result.get("options")) if isinstance(o, dict) and ai.text_of(o.get("text"))][:4]
+    if not options:
+        pop_body(error_html("The AI helper did not suggest anything. Try again."))
+        return
+    page["pop"]["options"] = [ai.text_of(o.get("text")) for o in options]
+    pop_body('<p class="pick">Choose one to replace the words you selected.</p>' + "".join(
+        f'<button class="opt" data-pop="use" data-n="{i}"><span>{esc(ai.text_of(o.get("text")))}</span>'
+        f'<small>{esc(ai.text_of(o.get("why"), 300))}</small></button>' for i, o in enumerate(options)))
+
+
+def suggest():
+    p = page["pop"]
+    if p is None:
+        return
+    real(pop.querySelector("[data-pop=suggest]")).disabled = True
+    pop_body(THINKING)
+    asyncio.ensure_future(run_rework(p["token"], p["sel"], el("rwWhy").value.strip()))
+
+
+def use_option(n):
+    p = page["pop"]
+    if p is None or p.get("ci") != page["ci"]:
+        close_pop()
+        return
+    sel, choice = p["sel"], p["options"][n]
+    text = side_text(sel["f"])
+    s = sel["s"] if text[sel["s"]:sel["e"]] == sel["q"] else text.find(sel["q"])
+    if s < 0:
+        pop_body(error_html("Someone changed these words meanwhile. Select them again."))
+        return
+    edits = load(key_sides(page["ci"]), {})
+    edits[sel["f"]] = text[:s] + choice + text[s + len(sel["q"]):]
+    save(key_sides(page["ci"]), edits)
+    close_pop()
+    page["flash"] = (sel["f"], s, s + len(choice))      # light up the new words once
+    page["instant"] = True
+    render_sides()
+
+
+def on_pop_click(event):
+    b = real(event.target.closest("[data-pop]"))
+    if b is None:
+        return
+    action = b.getAttribute("data-pop")
+    if action == "close":
+        close_pop()
+    elif action == "save-term":
+        save_term()
+    elif action == "suggest":
+        suggest()
+    elif action == "use":
+        use_option(int(b.getAttribute("data-n")))
+
+
+def on_pop_key(event):
+    if event.key == "Escape" and not pop.hidden:
+        close_pop()
 
 
 # =====================================================================
@@ -549,12 +763,45 @@ def merge_squares():
     return out
 
 
-def side_html(s, cls):
+def original_side(f):
+    """The text a side starts with: 'q0-a' is question 1's first side, 'dialectic' the dialectical view."""
+    c = CASES[page["ci"]]
+    if f == "dialectic":
+        return c["dialectic"]
+    qi, side = re.match(r"q(\d+)-(a|b)$", f).groups()
+    return c["questions"][int(qi)]["side_a" if side == "a" else "side_b"]["argument"]
+
+
+def side_text(f, edits=None):
+    """A side as the team last left it: reworked with the AI helper, or the original."""
+    edits = load(key_sides(page["ci"]), {}) if edits is None else edits
+    return edits[f] if str(edits.get(f, "")).strip() else original_side(f)
+
+
+def side_para(f, edits):
+    text = side_text(f, edits)
+    fl = page["flash"]
+    if fl and fl[0] == f and 0 <= fl[1] < fl[2] <= len(text):
+        inner = f'{esc(text[:fl[1]])}<mark class="fresh">{esc(text[fl[1]:fl[2]])}</mark>{esc(text[fl[2]:])}'
+    else:
+        inner = esc(text)
+    return f'<p data-f="{f}">{inner}</p>'
+
+
+def edited_line(f, edits, rows):
+    if not str(edits.get(f, "")).strip():
+        return ""
+    who = sync.who(f"{key_sides(page['ci'])}#{f}", rows)
+    return (f'<div class="edited"><span>Reworked by your team{". " + esc(who) if who else ""}</span>'
+            f'<button data-restore="{f}">Restore original</button></div>')
+
+
+def side_html(s, cls, f, edits, rows):
     quote = ""
     if s.get("quote"):
         quote = f'<blockquote>&ldquo;{esc(s["quote"])}&rdquo;<span>{esc(s["who"])}, {esc(s["source"])}</span></blockquote>'
     return (f'<div class="side {cls}"><h3>{esc(s["label"])}</h3><div class="who">{esc(s["who"])}</div>'
-            f'<p>{esc(s["argument"])}</p>{quote}</div>')
+            f'{side_para(f, edits)}{edited_line(f, edits, rows)}{quote}</div>')
 
 
 def reveal(entries, observer):
@@ -571,22 +818,25 @@ def render_sides():
     ci = page["ci"]
     c = CASES[ci]
     qs = c["questions"]
+    edits, rows = load(key_sides(ci), {}), sync.base()
     spine = "".join(f'<i style="background:var(--sideA);opacity:{1 - r * 0.058:.2f}"></i>'
                     f'<i style="background:var(--sideB);opacity:{1 - r * 0.058:.2f}"></i>' for r in range(16))
     blocks = "".join(f"""<section class="qblock">
         <div class="qbox"><div class="sc">Question {i + 1} of {len(qs)}</div><p>{esc(q["question"])}</p></div>
-        <div class="pair">{side_html(q["side_a"], "a")}<div class="dots" aria-hidden="true">{scatter_squares(ci * 10 + i)}</div>{side_html(q["side_b"], "b")}</div>
+        <div class="pair">{side_html(q["side_a"], "a", f"q{i}-a", edits, rows)}<div class="dots" aria-hidden="true">{scatter_squares(ci * 10 + i)}</div>{side_html(q["side_b"], "b", f"q{i}-b", edits, rows)}</div>
       </section>""" for i, q in enumerate(qs))
     el("p-sides").innerHTML = f"""<div class="bs">
-      <div class="bs-head"><div class="l"></div>
+      <div class="bs-head"><div class="l"><p>Select any words in a side to define them, or to ask for other ways to put them.</p></div>
         <div class="spine" aria-hidden="true">{spine}</div><h2 class="disp">Both sides</h2></div>
       {blocks}
       <section class="dl qblock"><div class="merge" aria-hidden="true">{merge_squares()}</div>
-        <div class="box"><h3>A dialectical view</h3><p>{esc(c["dialectic"])}</p></div>
+        <div class="box"><h3>A dialectical view</h3>{side_para("dialectic", edits)}{edited_line("dialectic", edits, rows)}</div>
       </section>
     </div>"""
+    page["flash"] = None
     sections = el("p-sides").querySelectorAll(".qblock")
-    if REDUCE:
+    if REDUCE or page["instant"]:
+        page["instant"] = False
         for s in sections:
             s.classList.add("in")
         return
@@ -613,32 +863,208 @@ def render_notes():
     marks = all_marks()
     saved = load(key_notes(ci), {})
     groups = ""
-    for k, name in TYPES:
+    for k, name in ALL_TYPES:
         hs = sorted([m for m in marks if m["k"] == k], key=lambda m: (m["p"], m["s"]))
         if not hs:
             continue
-        groups += f'<h3><i style="background:{COLOUR[k]}"></i>{name}s ({len(hs)})</h3>'
+        groups += f'<h3><i style="background:{COLOUR[k]}"></i>{name}s <span class="count">{len(hs)}</span></h3>'
         for m in hs:
-            note = f'<p>{esc(m["n"])}</p>' if m.get("n", "").strip() else '<p style="color:var(--soft)">No note yet.</p>'
+            note = f'<p>{esc(m["n"])}</p>' if m.get("n", "").strip() else '<p class="soft">No note yet.</p>'
             where = "<span>From the official text</span>" if m["v"] == "own" else ""
             if m.get("p", 0) < 0:
                 where += "<span>These words are no longer in the text</span>"
             groups += (f'<div class="nitem" style="--c:{COLOUR[k]}"><q>{esc(m["q"])}</q>{note}'
                        f'<div class="act"><button data-show="{esc(m["id"])}" data-v="{m["v"]}">Show in the text</button>{where}</div></div>')
     if not groups:
-        groups = '<p class="empty-m" style="margin-top:24px">Nothing marked yet.</p>'
+        groups = '<p class="empty-m">Nothing marked yet. Select words in the case text to mark them.</p>'
     rows = sync.base()
-    fields = "".join(f'<div class="field"><label for="f-{k}">{name}</label>'
-                     f'<small class="who">{esc(sync.who(key_notes(ci) + "#" + k, rows))}</small>'
-                     f'<textarea id="f-{k}" data-k="{k}">{esc(saved.get(k, ""))}</textarea></div>' for k, name in NOTE_FIELDS)
+
+    def field(k, label, hint):
+        return (f'<div class="field"><label for="f-{k}">{label}</label><p class="hint">{hint}</p>'
+                f'<small class="who">{esc(sync.who(key_notes(ci) + "#" + k, rows))}</small>'
+                f'<textarea id="f-{k}" data-k="{k}">{esc(saved.get(k, ""))}</textarea></div>')
+
     el("p-notes").innerHTML = f"""<div class="notes">
       <h2 class="disp">Notes</h2>
-      {groups}
-      <h3>Your team's thinking</h3>
-      {fields}
+      <section class="ncard">{groups}</section>
+      <h2 class="disp sub">Your team's argument</h2>
+      <section class="ncard">
+        {field("stand", "Where our team lands", "Your answer to the case, in one or two sentences.")}
+        {chain_html(saved.get("stand", ""))}
+        {field("against", "The strongest point against us", "The best objection you have to answer.")}
+        {field("judges", "Questions we expect from the judges", "")}
+      </section>
+      <section class="ncard stress" id="stress">{stress_html()}</section>
       <div class="nfoot"><span id="nStat"></span><button class="btn" id="copyAll">Copy all notes</button></div>
     </div>"""
-    el("copyAll").addEventListener("click", on_copy_all)
+    for ta in el("p-notes").querySelectorAll("#chainList textarea"):
+        autosize_step(ta)
+
+
+# ---------- the logic chain: the steps from the facts to where the team lands ----------
+
+def chain_html(stand):
+    steps = get_chain()
+    items = "".join(
+        f'<li data-id="{esc(st["id"])}"><span class="n">{i + 1}</span>'
+        f'<textarea data-step="{esc(st["id"])}" rows="1" aria-label="Step {i + 1}" '
+        f'placeholder="A fact, a principle, or what follows from the steps before">{esc(st.get("s", ""))}</textarea>'
+        f'<span class="sact"><button data-move="-1" data-id="{esc(st["id"])}" aria-label="Move step {i + 1} up">&uarr;</button>'
+        f'<button data-move="1" data-id="{esc(st["id"])}" aria-label="Move step {i + 1} down">&darr;</button>'
+        f'<button data-rm="{esc(st["id"])}" aria-label="Remove step {i + 1}">&times;</button></span></li>'
+        for i, st in enumerate(steps))
+    end = esc(stand.strip()) if stand.strip() else '<span class="soft">Where our team lands</span>'
+    return f"""<div class="chain">
+      <label>The logic chain</label>
+      <p class="hint">How you get from the facts of the case to where you land, one step at a time.
+        Each step should follow from the ones before it. This is what the judges will test.</p>
+      <ol id="chainList">{items}</ol>
+      <button class="addstep" id="addStep">+ Add a step</button>
+      <div class="therefore"><span class="tf" aria-label="Therefore">&there4;</span><span id="chainEnd">{end}</span></div>
+    </div>"""
+
+
+def autosize_step(ta):
+    ta.style.height = "auto"
+    ta.style.height = f"{ta.scrollHeight + 2}px"
+
+
+chain_timer = {"id": None, "typed": set()}
+
+
+def flush_chain(*_):
+    # Save only the steps typed in, so steps a teammate changed meanwhile are not put back.
+    chain_timer["id"] = None
+    steps = get_chain()
+    for st in steps:
+        if st["id"] in chain_timer["typed"]:
+            ta = real(document.querySelector(f'#chainList textarea[data-step="{st["id"]}"]'))
+            if ta is not None:
+                st["s"] = ta.value
+    chain_timer["typed"].clear()
+    save(key_chain(page["ci"]), steps)
+    el("nStat").textContent = "Saved for your team." if sync.team() else "Saved in this browser."
+    update_notes_tab()
+
+
+flush_chain_proxy = proxy(flush_chain)
+
+
+def flush_typing():
+    """Save anything still waiting to be saved, before the notes are read or redrawn."""
+    if chain_timer["id"] is not None:
+        window.clearTimeout(chain_timer["id"])
+        flush_chain()
+    if notes_timer["id"] is not None:
+        window.clearTimeout(notes_timer["id"])
+        flush_notes()
+
+
+def redraw_notes(focus_step=None):
+    y = window.scrollY
+    render_notes()
+    update_notes_tab()
+    window.scrollTo(0, y)
+    if focus_step:
+        ta = real(document.querySelector(f'#chainList textarea[data-step="{focus_step}"]'))
+        if ta is not None:
+            ta.focus()
+
+
+def add_step():
+    flush_typing()
+    steps = get_chain()
+    sid = new_id()
+    steps.append({"id": sid, "o": max([st.get("o", 0) for st in steps], default=0) + 1, "s": "", "by": sync.my_name()})
+    save(key_chain(page["ci"]), steps)
+    redraw_notes(focus_step=sid)
+
+
+def move_step(sid, step):
+    flush_typing()
+    steps = get_chain()
+    i = next((n for n, st in enumerate(steps) if st["id"] == sid), None)
+    j = None if i is None else i + step
+    if j is None or not 0 <= j < len(steps):
+        return
+    # Renumber in the new order, so the order is clear even if two steps had the same number.
+    steps[i], steps[j] = steps[j], steps[i]
+    for n, st in enumerate(steps):
+        st["o"] = n + 1
+    save(key_chain(page["ci"]), steps)
+    redraw_notes()
+
+
+def remove_step(sid):
+    flush_typing()
+    steps = get_chain()
+    gone = next((st for st in steps if st["id"] == sid), None)
+    if gone and gone.get("s", "").strip() and not window.confirm("Remove this step of the logic chain?"):
+        return
+    save(key_chain(page["ci"]), [st for st in steps if st["id"] != sid])
+    redraw_notes()
+
+
+# ---------- the stress test ----------
+
+def stress_html():
+    saved = load(key_stress(page["ci"]), None)
+    return ('<div class="stress-top"><div><h3>Stress test</h3>'
+            '<p class="hint">The AI helper plays a sharp opposing team. It checks each step of your logic chain, '
+            'finds the weak links and asks what the judges might ask.</p></div>'
+            '<button class="btn primary" id="stressBtn"><span class="spark" aria-hidden="true">&#10022;</span>'
+            'Stress-test our argument</button></div>'
+            f'<div id="stressOut">{stress_result_html(saved) if isinstance(saved, dict) else ""}</div>')
+
+
+def stress_result_html(saved):
+    r = saved.get("result") if isinstance(saved.get("result"), dict) else {}
+    out = f'<p class="verdict">{esc(ai.text_of(r.get("verdict")))}</p>' if r.get("verdict") else ""
+    weak = [w for w in ai.list_of(r.get("weak_links")) if isinstance(w, dict)]
+    if weak:
+        out += "<h4>Weak links</h4><ol class=\"weak\">" + "".join(
+            f'<li><span class="step">{"Step " + esc(ai.text_of(w.get("step"))) if str(w.get("step", "0")) not in ("0", "") else "Overall"}</span>'
+            f'<p>{esc(ai.text_of(w.get("problem")))}</p>'
+            + (f'<p class="fix"><b>Fix.</b> {esc(ai.text_of(w.get("fix")))}</p>' if w.get("fix") else "") + "</li>"
+            for w in weak) + "</ol>"
+    objections = [o for o in ai.list_of(r.get("objections")) if isinstance(o, dict)]
+    if objections:
+        out += "<h4>Objections</h4><ul class=\"obj\">" + "".join(
+            f'<li><p>{esc(ai.text_of(o.get("objection")))}'
+            + (f' <span class="view">{esc(ai.text_of(o.get("view"), 120))}</span>' if o.get("view") else "") + "</p>"
+            + (f'<p class="fix"><b>How to answer.</b> {esc(ai.text_of(o.get("answer")))}</p>' if o.get("answer") else "")
+            + "</li>" for o in objections) + "</ul>"
+    questions = [ai.text_of(q) for q in ai.list_of(r.get("judge_questions")) if ai.text_of(q)]
+    if questions:
+        out += "<h4>Questions a judge may ask</h4><ul class=\"jq\">" + "".join(f"<li>{esc(q)}</li>" for q in questions) + "</ul>"
+    by = saved.get("by") or "someone"
+    when = sync.ago(saved.get("at", ""))
+    return out + f'<p class="who">Tested by {esc("you" if by == sync.my_name() else by)}{", " + when if when else ""}. Change your chain and test it again.</p>'
+
+
+stress_state = {"busy": False}
+
+
+async def run_stress():
+    flush_typing()
+    ci = page["ci"]
+    saved = load(key_notes(ci), {})
+    chain = [st["s"].strip() for st in get_chain() if st.get("s", "").strip()]
+    if not saved.get("stand", "").strip() and not chain:
+        el("stressOut").innerHTML = error_html("Write where your team lands and a few steps of the logic chain first.")
+        return
+    stress_state["busy"] = True
+    el("stressBtn").disabled = True
+    el("stressOut").innerHTML = THINKING + '<p class="soft">Testing your argument. This takes a few seconds.</p>'
+    result, err = await ai.ask("stress", case_title=CASES[ci]["title"], case_text="\n\n".join(paragraphs()),
+                               position=saved.get("stand", ""), chain=chain, against=saved.get("against", ""))
+    stress_state["busy"] = False
+    if not err:
+        save(key_stress(ci), {"result": result, "by": sync.my_name(), "at": now_iso()})
+    if page["ci"] != ci or page["tab"] != "notes" or el("stressOut") is None:
+        return
+    el("stressBtn").disabled = False
+    el("stressOut").innerHTML = error_html(err) if err else stress_result_html(load(key_stress(ci), {}))
 
 
 notes_timer = {"id": None, "typed": set()}
@@ -646,6 +1072,7 @@ notes_timer = {"id": None, "typed": set()}
 
 def flush_notes(*_):
     # Save only the fields typed in, so a field a teammate changed meanwhile is not put back.
+    notes_timer["id"] = None
     values = load(key_notes(page["ci"]), {})
     for k in notes_timer["typed"]:
         if el(f"f-{k}") is not None:
@@ -661,9 +1088,19 @@ flush_notes_proxy = proxy(flush_notes)
 
 
 def on_notes_input(event):
-    ta = event.target.closest("textarea[data-k]")
+    step = real(event.target.closest("textarea[data-step]"))
+    if step is not None:
+        autosize_step(step)
+        chain_timer["typed"].add(step.dataset.step)
+        if chain_timer["id"] is not None:
+            window.clearTimeout(chain_timer["id"])
+        chain_timer["id"] = window.setTimeout(flush_chain_proxy, 350)
+        return
+    ta = real(event.target.closest("textarea[data-k]"))
     if ta is None:
         return
+    if ta.dataset.k == "stand":       # the end of the chain is the team's position
+        el("chainEnd").innerHTML = esc(ta.value.strip()) or '<span class="soft">Where our team lands</span>'
     notes_timer["typed"].add(ta.dataset.k)
     if notes_timer["id"] is not None:
         window.clearTimeout(notes_timer["id"])
@@ -671,7 +1108,26 @@ def on_notes_input(event):
 
 
 def on_notes_click(event):
-    b = event.target.closest("[data-show]")
+    t = event.target
+    if real(t.closest("#addStep")) is not None:
+        add_step()
+        return
+    b = real(t.closest("[data-move]"))
+    if b is not None:
+        move_step(b.dataset.id, int(b.dataset.move))
+        return
+    b = real(t.closest("[data-rm]"))
+    if b is not None:
+        remove_step(b.dataset.rm)
+        return
+    if real(t.closest("#copyAll")) is not None:
+        on_copy_all(event)
+        return
+    if real(t.closest("#stressBtn")) is not None:
+        if not stress_state["busy"]:
+            asyncio.ensure_future(run_stress())
+        return
+    b = real(t.closest("[data-show]"))
     if b is None:
         return
     save(key_version(page["ci"]), b.dataset.v)
@@ -679,18 +1135,37 @@ def on_notes_click(event):
     window.location.hash = f"c{pad(page['ci'] + 1)}"
 
 
+def on_sides_click(event):
+    b = real(event.target.closest("[data-restore]"))
+    if b is None or not window.confirm("Put back the original text of this side?"):
+        return
+    edits = load(key_sides(page["ci"]), {})
+    edits.pop(b.dataset.restore, None)
+    save(key_sides(page["ci"]), edits)
+    y = window.scrollY
+    page["instant"] = True
+    render_sides()
+    window.scrollTo(0, y)
+
+
 def notes_as_text():
     ci = page["ci"]
     marks = all_marks()
+    saved = load(key_notes(ci), {})
     txt = f"Case {ci + 1}: {CASES[ci]['title']}\n"
-    for k, name in TYPES:
+    for k, name in ALL_TYPES:
         hs = [m for m in marks if m["k"] == k]
         if hs:
             txt += f"\n{name}s\n"
             for m in hs:
                 txt += f'- "{m["q"]}"' + (f"\n  {m['n']}" if m.get("n") else "") + "\n"
-    for k, name in NOTE_FIELDS:
-        txt += f"\n{name}\n{el('f-' + k).value or '(empty)'}\n"
+    txt += f"\nWhere our team lands\n{saved.get('stand') or '(empty)'}\n"
+    steps = [st["s"].strip() for st in get_chain() if st.get("s", "").strip()]
+    if steps:
+        txt += "\nThe logic chain\n" + "".join(f"{i + 1}. {s}\n" for i, s in enumerate(steps))
+        txt += f"Therefore: {saved.get('stand') or '(where our team lands)'}\n"
+    for k, name in NOTE_FIELDS[1:]:
+        txt += f"\n{name}\n{saved.get(k) or '(empty)'}\n"
     return txt
 
 
@@ -718,11 +1193,12 @@ def on_copy_all(event):
 
 def editing():
     """True while someone is typing, selecting words or pasting text: do not redraw under them."""
-    a = document.activeElement
+    a = real(document.activeElement)
     if a is not None and a.matches("#p-text textarea, #p-notes textarea"):
         return True
     paste = el("paste")
-    return not tool.hidden or (paste is not None and not paste.hidden)
+    return (not tool.hidden or not pop.hidden or stress_state["busy"]
+            or (paste is not None and not paste.hidden))
 
 
 def on_team_change(*_):
@@ -736,6 +1212,9 @@ def on_team_change(*_):
         render_text()
     elif page["tab"] == "notes":
         render_notes()
+    else:
+        page["instant"] = True
+        render_sides()
     update_notes_tab()
     window.scrollTo(0, y)
 
@@ -756,6 +1235,9 @@ tool.addEventListener("mousedown", proxy(on_tool_mousedown))
 tool.addEventListener("click", proxy(on_tool_click))
 el("p-notes").addEventListener("input", proxy(on_notes_input))
 el("p-notes").addEventListener("click", proxy(on_notes_click))
+el("p-sides").addEventListener("click", proxy(on_sides_click))
+pop.addEventListener("click", proxy(on_pop_click))
+document.addEventListener("keydown", proxy(on_pop_key))
 window.addEventListener("resize", proxy(lambda *_: layout_margin() if page["tab"] == "text" else None))
 window.addEventListener("hashchange", proxy(render))
 el("dial").addEventListener("wheel", proxy(on_dial_wheel), to_js({"passive": False}))

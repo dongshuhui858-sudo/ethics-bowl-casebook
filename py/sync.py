@@ -5,8 +5,8 @@ the team's rows in Supabase:
 - a page draws itself from the copy straight away, then fetches what changed and redraws if needed;
 - every save becomes small changes ("put this row", "remove that row") in a queue that is sent in the
   background; without internet the queue waits and is sent later;
-- marks are one row each and the team's notes one row per field, so two people working at once
-  add to each other's work instead of overwriting it.
+- marks and logic-chain steps are one row each, and notes and reworked sides one row per field,
+  so two people working at once add to each other's work instead of overwriting it.
 The team code travels in a request header; the rules in supabase/setup.sql only show a team its own rows.
 """
 import asyncio
@@ -31,9 +31,9 @@ K_TEAM, K_NAME, K_ASKED = "casebook-team", "casebook-name", "casebook-team-asked
 K_BASE, K_QUEUE = "casebook-sync-base", "casebook-sync-queue"
 K_BACKUP = "casebook-backup-before-team"
 
-SHARED = re.compile(r"^casebook-\d\d-(highlights-(retold|own)|own-text|notes|official-questions)$")
-PER_ITEM = re.compile(r"^casebook-\d\d-highlights-")     # a list of marks: one row per mark id
-PER_FIELD = re.compile(r"^casebook-\d\d-notes$")          # the team's notes: one row per field
+SHARED = re.compile(r"^casebook-\d\d-(highlights-(retold|own)|own-text|notes|official-questions|chain|sides|stress)$")
+PER_ITEM = re.compile(r"^casebook-\d\d-(highlights-(retold|own)|chain)$")   # lists: one row per item id
+PER_FIELD = re.compile(r"^casebook-\d\d-(notes|sides)$")    # dicts: one row per field
 TEAM_CODE = re.compile(r"^[a-z0-9_-]{6,40}$")
 PAGE = 1000                     # Supabase sends at most 1000 rows per request
 POLL_MS = 20000                 # look for teammates' changes this often while the page is visible
@@ -74,7 +74,7 @@ def assemble(rows):
             out[key] = rows[rk]
     for v in out.values():
         if isinstance(v, list):
-            v.sort(key=lambda m: (m.get("t", 0), m.get("id", "")))
+            v.sort(key=lambda m: (m.get("o", m.get("t", 0)), m.get("id", "")))   # steps by order, marks by time
     return out
 
 

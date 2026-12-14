@@ -7,9 +7,9 @@ A study site for the NHSEB (National High School Ethics Bowl) 2026-27 regional c
 ## What it does
 
 - **Home:** the fifteen cases hang in a slow 3D carousel of archival photographs. Click one to open the case.
-- **Case text:** read the case, select words to mark them as a key fact, a tension or a question, and write a note beside each mark.
-- **Both sides:** each case is broken into discussion questions, with one side on the left and the other on the right, ending in a dialectical view that takes something from both.
-- **Notes:** every mark and note for the case in one place, plus space for your team's position, with who last changed each field.
+- **Case text:** read the case, select words to mark them as a key fact, a tension or a question, and write a note beside each mark. Select a word you do not know, such as *charter school*, and choose **Define**: the AI helper explains it and what it means in this case, and you can save it as a key term.
+- **Both sides:** each case is broken into discussion questions, with one side on the left and the other on the right, ending in a dialectical view that takes something from both. Not happy with how a side is put? Select the words, choose **Rework**, say what is wrong, and pick one of the AI helper's options to replace them. The original can be restored at any time.
+- **Notes:** every mark and note for the case in one place, then your team's argument: where you land, the **logic chain** that gets you there step by step, the strongest point against you and the questions you expect. **Stress-test our argument** has the AI helper play a sharp opposing team: it finds the weak links in the chain, raises objections and asks what a judge might ask.
 - **Team notebook:** everyone who enters the same team code shares one set of marks and notes, saved online in Supabase. The dot in the header shows whether your changes have reached the team. Without a team code, notes stay in your browser only.
 - **Import cases:** choose the official case set PDF and the site reads it in the browser, splits it into the fifteen cases and fills in the official text and discussion questions. Nothing is uploaded.
 
@@ -24,6 +24,14 @@ Switch between sections, or move to the previous or next case, with the dial at 
 - The Supabase key in `py/sync.py` is a publishable key, which is meant to be in a web page.
 
 To set up a new Supabase project, run `supabase/setup.sql` once in its SQL Editor and put the project URL and publishable key at the top of `py/sync.py`.
+
+## How the AI helper works
+
+- The page never holds an OpenAI key. It sends the request to the Supabase Edge Function `casebook-ai` (`supabase/functions/casebook-ai/index.ts`), which holds the key as a secret and calls OpenAI (model `gpt-6-luna`).
+- The function only does three fixed jobs (define a term, stress-test an argument, suggest other wordings), so it cannot be used as a general chatbot.
+- Only requests with a team code are answered, and each team gets 300 requests a day (3000 a day for all teams), counted in the table `casebook_ai_usage`.
+
+To set it up in a new Supabase project: run `supabase/setup.sql`, deploy the function, and add `OPENAI_API_KEY` under Edge Functions, Secrets.
 
 ## Run it on your computer
 
@@ -47,9 +55,11 @@ The first visit needs an internet connection to download Python for the browser.
 | `py/data.py` | Every case: title, cover photo, retold text, discussion questions, both sides, dialectical view |
 | `py/common.py` | Shared pieces: covers, saving notes in the browser |
 | `py/sync.py` | The team notebook: sending changes to Supabase, fetching teammates' changes, the team dialog |
-| `supabase/setup.sql` | Creates the team notebook table and its access rules in Supabase |
+| `py/ai.py` | Asks the AI helper through the Supabase Edge Function |
+| `supabase/setup.sql` | Creates the team notebook table, its access rules and the AI usage counter in Supabase |
+| `supabase/functions/casebook-ai/index.ts` | The Edge Function that holds the OpenAI key and answers the AI helper's three jobs |
 | `py/home.py` | The 3D carousel and the index |
-| `py/case.py` | Marking text, margin notes, the both-sides page, the notes page, the section dial |
+| `py/case.py` | Marking text, margin notes, the AI cards, the both-sides page, the notes page with the logic chain and stress test, the section dial |
 | `py/importer.py` | Reading the case set PDF with pypdf and splitting it into cases |
 | `pyscript.json` | Tells PyScript which Python files to load |
 | `run.py` | Starts a local server and opens the site |

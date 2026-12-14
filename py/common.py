@@ -10,6 +10,12 @@ except ImportError:  # plain Python, e.g. when testing on your own computer
     window = None
 
 
+def real(node):
+    """A DOM lookup's result, or None when nothing was found.
+    Pyodide turns a JavaScript null into JsNull, which is not None, so 'is None' alone would miss it."""
+    return None if node is None or type(node).__name__ == "JsNull" else node
+
+
 def pad(n):
     return str(n).zfill(2)
 
@@ -114,7 +120,23 @@ def key_official(i):
     return f"casebook-{pad(i + 1)}-official-questions"
 
 
+def key_chain(i):
+    """The logic chain: a list of steps {id, o (order), s (text), by}."""
+    return f"casebook-{pad(i + 1)}-chain"
+
+
+def key_sides(i):
+    """Sides the team reworked with the AI helper: {field: new text}, field like 'q0-a' or 'dialectic'."""
+    return f"casebook-{pad(i + 1)}-sides"
+
+
+def key_stress(i):
+    """The last stress test of the team's argument: {result, by, at}."""
+    return f"casebook-{pad(i + 1)}-stress"
+
+
 def note_count(i):
     marks = len(load(key_highlights(i, "retold"), [])) + len(load(key_highlights(i, "own"), []))
     written = [v for v in load(key_notes(i), {}).values() if v and v.strip()]
-    return marks + len(written)
+    steps = [st for st in load(key_chain(i), []) if st.get("s", "").strip()]
+    return marks + len(written) + len(steps)
