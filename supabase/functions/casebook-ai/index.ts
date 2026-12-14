@@ -2,7 +2,9 @@
 // Each team adds one OpenAI API key in Settings; it is kept encrypted in Supabase Vault
 // (supabase/team_keys.sql) and only this function can read it, so the key never reaches a web page.
 // The page sends a task name and the text that task needs; the instructions to the model live here,
-// so the function cannot be used as a general chatbot. Each team has a daily limit.
+// so the function cannot be used as a general chatbot. The page also sends its member key
+// (supabase/members.sql): only the team leader may change the team's key, and each member has the
+// daily limit the leader set, inside the team's own daily limit.
 // On your own computer, run.py answers the same tasks with the key on that computer (local_ai.py):
 // keep the instructions in both files the same.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
@@ -13,7 +15,7 @@ const TEAM_CODE = /^[a-z0-9_-]{6,40}$/;
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "apikey, authorization, content-type, x-casebook-team, x-client-info",
+  "Access-Control-Allow-Headers": "apikey, authorization, content-type, x-casebook-member, x-casebook-team, x-client-info",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
@@ -91,7 +93,48 @@ async function rpc(name: string, args: Payload): Promise<{ ok: boolean; data: un
   }
 }
 
-// Count one request for the team. Returns the team's count today, or null if it could not be counted.
+type Member = { id: string; team: string; name: string; leader: boolean; limit: number | null };
+
+// Who sent this request: a member (by their member key), or a team from before members (by its code alone).
+async function whoIsAsking(req: Request): Promise<{ team: string; member: Member | null } | Response> {
+  const token = req.headers.get("x-casebook-member") ?? "";
+  if (token) {
+    const r = await rpc("casebook_member_get", { p_token: token });
+    if (!r.ok) return reply(500, { error: "Could not check your team. Try again in a moment." });
+    const m = r.data as Member | null;
+    if (!m || !m.id) return reply(403, { error: "You are no longer in this team. Join a team again in Settings.", not_member: true });
+    return { team: m.team, member: m };
+  }
+  const team = req.headers.get("x-casebook-team") ?? "";
+  if (!TEAM_CODE.test(team)) return reply(403, { error: "Join a team (Settings, at the top right) to use the AI helper." });
+  const moved = await rpc("casebook_team_has_members", { p_team: team });
+  if (!moved.ok) return reply(500, { error: "Could not check your team. Try again in a moment." });
+  if (moved.data === true) return reply(403, { error: "Reload the page: your team now has members and a team leader.", not_member: true });
+  return { team, member: null };
+}
+
+// One AI request for this member, if the leader's limit for them and the team's daily limit allow it.
+async function takeCall(team: string, member: Member | null, personal = true): Promise<Response | null> {
+  if (!member) {                                            // a team from before members: the team's limit only
+    const used = await countCall(team);
+    if (used === null) return reply(500, { error: "Could not check today's AI use. Try again in a moment." });
+    return used > TEAM_DAILY_LIMIT
+      ? reply(429, { error: `Your team has used today's ${TEAM_DAILY_LIMIT} AI requests. Try again tomorrow.` }) : null;
+  }
+  const r = await rpc("casebook_ai_take", {
+    p_team: team, p_member: member.id, p_member_limit: personal ? member.limit : null, p_team_limit: TEAM_DAILY_LIMIT,
+  });
+  const t = r.data as { ok?: boolean; why?: string; limit?: number } | null;
+  if (!r.ok || !t) return reply(500, { error: "Could not check today's AI use. Try again in a moment." });
+  if (t.ok) return null;
+  if (t.why === "team") return reply(429, { error: `Your team has used today's ${TEAM_DAILY_LIMIT} AI requests. Try again tomorrow.` });
+  return reply(429, {
+    error: t.limit === 0 ? "Your team leader has turned the AI helper off for you. Ask them in Settings."
+      : `You have used your ${t.limit} AI requests for today. Your team leader can give you more in Settings.`,
+  });
+}
+
+// Count one request for a team from before members. Returns the team's count today, or null if it could not be counted.
 async function countCall(team: string): Promise<number | null> {
   const r = await rpc("casebook_ai_tick", { p_team: team });
   const n = (r.data as { team?: number } | null)?.team;
@@ -99,10 +142,14 @@ async function countCall(team: string): Promise<number | null> {
 }
 
 // Settings: see, add or remove the team's key. The key is never sent back, only its last 4 characters.
-async function manageKey(task: string, team: string, body: Payload): Promise<Response> {
+// Everyone sees whether there is one; only the team leader adds, replaces or removes it.
+async function manageKey(task: string, team: string, member: Member | null, body: Payload): Promise<Response> {
   if (task === "key_info") {
     const r = await rpc("casebook_key_info", { p_team: team });
     return r.ok ? reply(200, { info: r.data }) : reply(500, { error: "Could not check the team's key. Try again." });
+  }
+  if (member && !member.leader) {
+    return reply(403, { error: "Only your team leader can change the team's OpenAI key." });
   }
   if (task === "key_clear") {
     const r = await rpc("casebook_key_clear", { p_team: team });
@@ -112,9 +159,8 @@ async function manageKey(task: string, team: string, body: Payload): Promise<Res
   if (!/^sk-\S{17,397}$/.test(key)) {
     return reply(400, { error: "That does not look like an OpenAI API key. It starts with sk-." });
   }
-  const used = await countCall(team);       // counted, so the function cannot be used to try out many keys
-  if (used === null) return reply(500, { error: "Could not save the key. Try again in a moment." });
-  if (used > TEAM_DAILY_LIMIT) return reply(429, { error: "Your team has used today's requests. Try again tomorrow." });
+  const stop = await takeCall(team, member, false);   // counted, so the function cannot be used to try out many keys
+  if (stop) return stop;
   const check = await fetch("https://api.openai.com/v1/models", { headers: { Authorization: `Bearer ${key}` } });
   if (check.status === 401) {
     return reply(400, { error: "OpenAI did not accept this key. Copy it again from platform.openai.com." });
@@ -130,8 +176,9 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return reply(405, { error: "Use POST." });
 
-  const team = req.headers.get("x-casebook-team") ?? "";
-  if (!TEAM_CODE.test(team)) return reply(403, { error: "Join a team (Settings, at the top right) to use the AI helper." });
+  const caller = await whoIsAsking(req);
+  if (caller instanceof Response) return caller;
+  const { team, member } = caller;
 
   let body: Payload;
   try {
@@ -140,18 +187,20 @@ Deno.serve(async (req: Request) => {
     return reply(400, { error: "The request was not readable." });
   }
   const task = String(body?.task);
-  if (task === "key_info" || task === "key_set" || task === "key_clear") return await manageKey(task, team, body);
+  if (task === "key_info" || task === "key_set" || task === "key_clear") return await manageKey(task, team, member, body);
   const makePrompt = TASKS[task];
   if (!makePrompt) return reply(400, { error: "Unknown task." });
 
   const stored = await rpc("casebook_key_get", { p_team: team });
   if (!stored.ok) return reply(500, { error: "Could not read the team's key. Try again in a moment." });
   const key = typeof stored.data === "string" ? stored.data : "";
-  if (!key) return reply(412, { error: "Your team has no OpenAI API key yet. Add one in Settings.", need_key: true });
+  if (!key) {
+    const who = member && !member.leader ? "Ask your team leader to add one" : "Add one";
+    return reply(412, { error: `Your team has no OpenAI API key yet. ${who} in Settings.`, need_key: true });
+  }
 
-  const used = await countCall(team);
-  if (used === null) return reply(500, { error: "Could not check today's AI use. Try again in a moment." });
-  if (used > TEAM_DAILY_LIMIT) return reply(429, { error: `Your team has used today's ${TEAM_DAILY_LIMIT} AI requests. Try again tomorrow.` });
+  const stop = await takeCall(team, member);
+  if (stop) return stop;
 
   const ai = await fetch("https://api.openai.com/v1/chat/completions", {
     method: "POST",

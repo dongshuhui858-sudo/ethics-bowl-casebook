@@ -7,7 +7,9 @@ the team's rows in Supabase:
   background; without internet the queue waits and is sent later;
 - marks and logic-chain steps are one row each, and notes and reworked sides one row per field,
   so two people working at once add to each other's work instead of overwriting it.
-The team code travels in a request header; the rules in supabase/setup.sql only show a team its own rows.
+Joining gives this browser its own member key (supabase/members.sql). It travels in a request header, and
+the rules in Supabase only show a member their own team's rows, so someone the team leader removes loses
+access at once. Whoever creates a team leads it; the leader's controls are in Settings (settings.py).
 """
 import asyncio
 import json
@@ -24,12 +26,14 @@ except ImportError:  # plain Python: only the merging rules below can run
     document = window = create_proxy = pyfetch = None
 
 API = "https://eevypngghnbnuklcuutj.supabase.co/rest/v1/casebook_items"
+RPC = "https://eevypngghnbnuklcuutj.supabase.co/rest/v1/rpc/"
 # A publishable key is meant to sit in a web page; what it may do is limited by the rules in supabase/setup.sql.
 PUBLIC_KEY = "sb_publishable__M7n3Sp88Q5pfCyn8UPRaA_SR0l7a4M"
 
 K_TEAM, K_NAME, K_ASKED = "casebook-team", "casebook-name", "casebook-team-asked"
 K_BASE, K_QUEUE = "casebook-sync-base", "casebook-sync-queue"
 K_BACKUP = "casebook-backup-before-team"
+K_MEMBER, K_ME = "casebook-member", "casebook-me"     # this browser's member key, and what the team said about us
 
 SHARED = re.compile(r"^casebook-\d\d-(highlights-(retold|own)|own-text|notes|official-questions|chain|sides|stress)$")
 PER_ITEM = re.compile(r"^casebook-\d\d-(highlights-(retold|own)|chain)$")   # lists: one row per item id
@@ -114,14 +118,39 @@ MARK_ROW = re.compile(r"^casebook-\d\d-highlights-(retold|own)#")
 NOTE_ROW = re.compile(r"^casebook-\d\d-(notes|chain)#")
 
 
-def joined_text(code, keys):
+def joined_text(code, keys, created=False, leader=False):
     """The notice after joining: a new team, or what the team already has."""
-    if not keys:
-        return f"Created team {code}. Send this code to your teammates so they can join."
+    if created:
+        return f"Created team {code}. You are its leader. Send this code to your teammates so they can join."
     marks = sum(1 for k in keys if MARK_ROW.match(k))
     notes = sum(1 for k in keys if NOTE_ROW.match(k))
     have = " and ".join(f"{n} {word}{'' if n == 1 else 's'}" for n, word in ((marks, "mark"), (notes, "note")) if n)
-    return f"Joined team {code}." + (f" Your team has {have} so far." if have else "")
+    return (f"Joined team {code}." + (f" Your team has {have} so far." if have else "")
+            + (" You are its leader: see Settings." if leader else ""))
+
+
+SERVER_SAYS = {
+    "closed": "This team is closed to new members. Ask its leader to open it in Settings.",
+    "bad_code": "Use 6 to 40 letters, numbers or dashes, with no spaces.",
+    "bad_name": "Add your name (up to 40 characters), so your team can see who wrote what.",
+    "not_leader": "Only the team leader can do that.",
+    "not_member": "You are no longer in this team.",
+    "leader_has_team": "You lead this team. Hand the lead to a teammate first (Settings, Team members).",
+    "not_yourself": "You cannot remove yourself. Hand the lead to someone else, then leave the team.",
+    "no_member": "That person is no longer in the team.",
+    "bad_limit": "Choose a limit from 0 to 300 requests a day.",
+    "code_taken": "Another team already uses that code. Choose a different one.",
+}
+
+
+def server_error(status, data):
+    """What to tell the person when a team request failed."""
+    msg = data.get("message") if isinstance(data, dict) else None
+    if msg in SERVER_SAYS:
+        return SERVER_SAYS[msg]
+    if status == 404:
+        return "The team notebook is not set up yet. Run supabase/members.sql in Supabase first."
+    return _reach_error(status)
 
 
 def ago(iso, now=None):
@@ -168,7 +197,27 @@ def _remove(key):
 
 
 def team():
+    """The team this browser's rows belong to ('' when it is in none)."""
     return _get(K_TEAM, "") or ""
+
+
+def token():
+    return _get(K_MEMBER, "") or ""
+
+
+def me():
+    """What the team notebook last said about this member: name, leader, code, open, leader_name..."""
+    m = _get(K_ME, {})
+    return m if isinstance(m, dict) else {}
+
+
+def code():
+    """The code people type to join this browser's team (the leader can change it)."""
+    return me().get("code") or team()
+
+
+def is_leader():
+    return bool(team() and me().get("leader"))
 
 
 def my_name():
@@ -208,7 +257,7 @@ def _rebuild():
 
 state = {"seq": int(time.time() * 1000), "status": "local", "code": 0, "on_change": None,
          "timer": None, "chip": None, "dialog": None, "first": None, "proxies": [],
-         "new_ok": None, "toast": None, "toast_timer": None}
+         "new_ok": None, "toast": None, "toast_timer": None, "removed": False}
 lock = asyncio.Lock()
 
 
@@ -249,9 +298,12 @@ def who(row_key, rows=None):
 # Talking to Supabase
 # =====================================================================
 
-async def _call(t, method, query, body=None, prefer=None):
-    """One request to the team's table. Returns (status, data); status 0 means no answer came."""
-    headers = {"apikey": PUBLIC_KEY, "x-casebook-team": t, "Accept": "application/json"}
+async def _fetch(url, method, body=None, prefer=None, key=None):
+    """One request to the team notebook, as this member. Returns (status, data); status 0 means no answer came."""
+    headers = {"apikey": PUBLIC_KEY, "Accept": "application/json"}
+    key = token() if key is None else key
+    if key:
+        headers["x-casebook-member"] = key
     options = {"method": method, "headers": headers}
     if body is not None:
         headers["Content-Type"] = "application/json"
@@ -259,19 +311,53 @@ async def _call(t, method, query, body=None, prefer=None):
     if prefer:
         headers["Prefer"] = prefer
     try:
-        resp = await asyncio.wait_for(pyfetch(f"{API}?{query}", **options), 15)
+        resp = await asyncio.wait_for(pyfetch(url, **options), 15)
         text = await resp.text()
         return resp.status, (json.loads(text) if text else None)
     except Exception as err:
         return 0, str(err)
 
 
-async def _rows(t, select, extra=""):
+async def _call(t, method, query, body=None, prefer=None):
+    """One request to the team's table."""
+    return await _fetch(f"{API}?{query}", method, body, prefer)
+
+
+async def rpc(name, args=None, key=None):
+    """Call one of the team functions in supabase/members.sql. Returns (status, data)."""
+    return await _fetch(RPC + name, "POST", args or {}, key=key)
+
+
+def set_me(m):
+    """Keep what the team notebook said about this member, and redraw the chip."""
+    if isinstance(m, dict) and m.get("id"):
+        _set(K_ME, m)
+        if m.get("name"):
+            _set(K_NAME, m["name"])
+        _draw_chip()
+
+
+async def check_me():
+    """Ask the team notebook who this browser is. True: still a member (and what we know is updated);
+    False: no longer a member (the leader removed us); None: could not ask."""
+    if not token():
+        return None
+    status, data = await rpc("casebook_me")
+    if status != 200:
+        return None
+    if data is None:
+        state["removed"] = True
+        return False
+    set_me(data)
+    return True
+
+
+async def _rows(t, select, extra="", key=None):
     """All of a team's rows (only the columns asked for). (None, status) if the table could not be read."""
     out, offset = [], 0
     while True:
-        status, data = await _call(t, "GET", f"team=eq.{quote(t)}&select={select}&order=key"
-                                              f"&limit={PAGE}&offset={offset}{extra}")
+        status, data = await _fetch(f"{API}?team=eq.{quote(t)}&select={select}&order=key"
+                                    f"&limit={PAGE}&offset={offset}{extra}", "GET", key=key)
         if status != 200 or not isinstance(data, list):
             return None, status
         out += data
@@ -304,6 +390,8 @@ async def _push(t):
                 done |= {x["n"] for x in puts}
             else:
                 state["code"] = status
+                if status in (401, 403):
+                    await check_me()        # refused: were we removed from the team?
                 return False
         for x in dels:
             status, data = await _call(t, "DELETE", f"team=eq.{quote(t)}&key=eq.{quote(x['k'], safe='')}")
@@ -327,6 +415,11 @@ async def _pull(t):
         state["code"] = status
         return None
     rows = base()
+    if not listing and rows and await check_me() is not True:
+        # Suddenly nothing: either we were removed from the team (it shows us no rows), or the team really
+        # emptied its notebook. Only the second may empty this browser's copy.
+        state["code"] = 0
+        return None
     stamps = {r["key"]: r["updated_at"] for r in listing}
     need = [k for k, at in stamps.items() if k not in rows or rows[k].get("at") != at]
     if need:
@@ -355,9 +448,15 @@ async def refresh(notify=True):
     t = team()
     if not t or lock.locked():
         return
+    if not token() and not await _migrate():
+        return
+    t = team()
     async with lock:
         sent = await _push(t)
-        changed = await _pull(t)
+        changed = await _pull(t) if not state["removed"] else None
+    if state["removed"]:
+        _was_removed()
+        return
     if team() != t:
         return
     _after(sent, changed is not None)
@@ -367,14 +466,16 @@ async def refresh(notify=True):
 
 async def flush():
     t = team()
-    if not t:
+    if not t or not token():
         return
     if lock.locked():
         kick(1500)
         return
     async with lock:
         sent = await _push(t)
-    if team() == t:
+    if state["removed"]:
+        _was_removed()
+    elif team() == t:
         _after(sent, True)
 
 
@@ -402,23 +503,98 @@ def _reach_error(status):
     return f"The team notebook answered with an error ({status}). Try again in a moment."
 
 
-async def join(code, name):
-    """Join a team. Returns an error message, or '' when it worked."""
-    _set(K_NAME, name)
-    prev = team()
-    if prev == code:
+async def _migrate():
+    """This browser joined its team before teams had members and a leader. Become a member of it now:
+    the first teammate to do so leads it. True once this browser has a member key."""
+    t, name = team(), my_name() or "Teammate"
+    for _ in range(2):                  # two teammates at the same moment: one of them tries again
+        status, data = await rpc("casebook_join", {"p_code": t, "p_name": name}, key="")
+        if status == 200:
+            break
+    if status != 200 or not isinstance(data, dict):
+        if isinstance(data, dict) and data.get("message") == "closed":
+            _drop_team(f"Team {t} has a leader now, who closed it to new members. Ask them to open it in "
+                       "Settings, then join again.")
+        else:
+            state["code"] = status
+            set_status("offline")       # try again later; until then nothing is sent or fetched
+        return False
+    if not data.get("exists"):
+        _drop_team(f"Team {t} now has a different code. Ask your team for it, then join again.")
+        return False
+    _set(K_MEMBER, data["token"])
+    _set(K_TEAM, data["team"])
+    _set(K_ME, _me_from(data, name))
+    await check_me()
+    if data.get("leader"):
+        show_toast(f"You are now the leader of team {data['code']}. Open Settings to see who is in it.")
+    return True
+
+
+def _me_from(joined, name):
+    """What we know about ourselves straight after joining, until the team notebook tells us more."""
+    return {"id": joined.get("id"), "name": name, "leader": bool(joined.get("leader")), "team": joined.get("team"),
+            "code": joined.get("code"), "open": True, "leader_name": name if joined.get("leader") else ""}
+
+
+def _drop_team(why):
+    """This browser can no longer reach its team: keep what is here as this browser's own notes, and say why."""
+    for k in (K_TEAM, K_MEMBER, K_ME, K_BASE, K_QUEUE):
+        _remove(k)
+    set_status("local")
+    if state["dialog"] is not None:
+        open_dialog(note=why)
+
+
+def _was_removed():
+    """The leader removed this member. The team's notes stay with the team; this browser forgets them."""
+    state["removed"] = False
+    c = code()
+    _forget()
+    for k in (K_TEAM, K_MEMBER, K_ME):
+        _remove(k)
+    set_status("local")
+    if state["on_change"]:
+        state["on_change"]()
+    if state["dialog"] is not None:
+        open_dialog(note=f"The leader of team {c} removed you from the team, so this browser no longer shows "
+                         f"the team's notes. Join another team, or use only this browser.")
+
+
+async def join(code_, name, create=False):
+    """Join the team with this code, or create it. Returns (error message or '', the team's row keys, the
+    team's answer)."""
+    if token() and code_ == code():                 # same team: perhaps a new name
+        if name != me().get("name"):
+            status, data = await rpc("casebook_set_name", {"p_name": name})
+            if status != 200:
+                return server_error(status, data), [], {}
+            set_me(data)
         _set(K_ASKED, True)
-        _draw_chip()
-        return ""
+        return "", None, {}
+    prev, old_key = team(), token()
+    if prev and old_key:
+        status, data = await rpc("casebook_me")
+        if status == 200 and data and data.get("leader") and data.get("members", 1) > 1:
+            return SERVER_SAYS["leader_has_team"], [], {}
     async with lock:
-        listing, status = await _rows(code, "key")
-        if listing is None:
-            return _reach_error(status)
         if prev:
-            # Moving to another team: finish sending to the old one, then forget its notes here.
+            # Moving to another team: finish sending to the old one first.
             if not await _push(prev) and _get(K_QUEUE, []) and not window.confirm(
-                    f"Some changes have not reached team {prev} yet. Switch anyway and lose them?"):
-                return "Still in team " + prev + "."
+                    f"Some changes have not reached team {code()} yet. Switch anyway and lose them?"):
+                return "Still in team " + code() + ".", [], {}
+        status, joined = await rpc("casebook_join", {"p_code": code_, "p_name": name, "p_create": bool(create)}, key="")
+        if status != 200 or not isinstance(joined, dict):
+            return server_error(status, joined), [], {}
+        if not joined.get("exists"):
+            return f"No team uses {code_} any more. Check the code with your team.", [], {}
+        listing, status = await _rows(joined["team"], "key", key=joined["token"])
+        if listing is None:
+            await rpc("casebook_leave", key=joined["token"])        # undo, and stay where we were
+            return _reach_error(status), [], {}
+        if prev:
+            if old_key:
+                await rpc("casebook_leave", key=old_key)
             _forget()
         else:
             # This browser's first team: add what is already here, but where both have something, keep the team's.
@@ -431,30 +607,43 @@ async def join(code, name):
             state["seq"] = add_to_queue(q, ops, state["seq"])
             _set(K_QUEUE, q)
             _set(K_BASE, {})
-        _set(K_TEAM, code)
+        _set(K_MEMBER, joined["token"])
+        _set(K_TEAM, joined["team"])
+        _set(K_ME, _me_from(joined, name))
         _set(K_ASKED, True)
+    await check_me()
     set_status("saving")
     await refresh(notify=True)
-    return ""
+    return "", [r["key"] for r in listing], joined
 
 
 async def leave():
-    """Work in this browser only. Returns False if the person changed their mind."""
+    """Work in this browser only. Returns '' when done, or why not."""
     prev = team()
     if prev:
-        if not window.confirm(f"Leave team {prev}? This browser forgets the team's notes; they stay saved for the team."):
-            return False
+        if token():
+            status, data = await rpc("casebook_me")
+            if status == 200 and data and data.get("leader") and data.get("members", 1) > 1:
+                return SERVER_SAYS["leader_has_team"]
+        if not window.confirm(f"Leave team {code()}? This browser forgets the team's notes; they stay saved for the "
+                              "team. To come back, join with the team's code again."):
+            return "stay"
         async with lock:
             if not await _push(prev) and _get(K_QUEUE, []) and not window.confirm(
-                    f"Some changes have not reached team {prev} yet. Leave anyway and lose them?"):
-                return False
+                    f"Some changes have not reached team {code()} yet. Leave anyway and lose them?"):
+                return "stay"
+            if token():
+                status, data = await rpc("casebook_leave")
+                if status not in (200, 204):
+                    return server_error(status, data)
             _forget()
-            _remove(K_TEAM)
+            for k in (K_TEAM, K_MEMBER, K_ME):
+                _remove(k)
     _set(K_ASKED, True)
     set_status("local")
     if prev and state["on_change"]:
         state["on_change"]()
-    return True
+    return ""
 
 
 # =====================================================================
@@ -476,8 +665,8 @@ def _draw_chip():
     chip = state["chip"]
     if chip is None:
         return
-    t, s = team(), state["status"]
-    if not t:
+    t, s = code(), state["status"]
+    if not team():
         s, text, tip = "local", "Join a team", "Notes are saved only in this browser. Click to work with your team."
     elif s == "offline":
         text = "Offline"
@@ -486,7 +675,7 @@ def _draw_chip():
     elif s == "saving":
         text, tip = t, f"Sending your changes to team {t}."
     else:
-        text, tip = t, f"Saved for team {t}. Click to change team or your name."
+        text, tip = t, f"Saved for team {t}{' (you lead it)' if is_leader() else ''}. Click to change team or your name."
     chip.dataset.s = s
     chip.querySelector("span").textContent = text
     chip.title = tip
@@ -495,13 +684,14 @@ def _draw_chip():
 
 DIALOG = """<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="teamTitle">
   <h2 id="teamTitle" class="disp">Work with your team</h2>
-  <p>Everyone who enters the same team code shares one set of marks and notes. Choose a code that is hard
-  to guess, such as <i>maple-owl-42</i>, and give it only to your team.</p>
+  <p>Everyone who joins with the same team code shares one set of marks and notes. To start a team, choose a
+  code that is hard to guess, such as <i>maple-owl-42</i>, and give it only to your team. Whoever starts a
+  team leads it.</p>
   <form id="teamForm" novalidate>
     <div class="field"><label for="teamCode">Team code</label>
       <input id="teamCode" maxlength="40" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
     <div class="field"><label for="teamName">Your name</label>
-      <input id="teamName" maxlength="40" autocomplete="nickname" placeholder="Shown next to what you write"></div>
+      <input id="teamName" maxlength="40" autocomplete="nickname" placeholder="Shown to your team, next to what you write"></div>
     <p class="tnote" id="teamNote"></p>
     <p class="tnew" id="teamNew" role="status" hidden></p>
     <p class="terr" id="teamErr" role="alert"></p>
@@ -516,13 +706,15 @@ def _el(id_):
     return document.getElementById(id_)
 
 
-def open_dialog(first=False):
+def open_dialog(first=False, note=None):
     """Show the team dialog. Returns a future that is done when it closes."""
-    t = team()
+    t = code() if team() else ""
     _el("teamCode").value = t
     _el("teamName").value = my_name()
     _el("teamErr").textContent = ""
-    if t:
+    if note:
+        pass
+    elif t:
         note = (f"This browser is in team {t}. Joining another team makes this browser forget {t}'s notes; "
                 f"they stay saved for {t}.")
     elif local_values():
@@ -565,37 +757,46 @@ def _ask_new(code):
     _el("teamErr").textContent = ""
     box = _el("teamNew")
     box.innerHTML = (f"<b>No team uses &ldquo;{code}&rdquo; yet.</b> Click <b>Create team</b> to start a new team "
-                     "with this code. If a teammate sent you a code, check that you typed it exactly.")
+                     "with this code; you will be its leader. If a teammate sent you a code, check that you typed "
+                     "it exactly.")
     box.hidden = False
     _el("teamJoin").textContent = "Create team"
 
 
 async def _on_join():
-    code, name = clean_code(_el("teamCode").value), _el("teamName").value.strip()[:40]
-    if not TEAM_CODE.match(code):
-        _el("teamErr").textContent = "Use 6 to 40 letters, numbers or dashes, with no spaces."
+    new, name = clean_code(_el("teamCode").value), _el("teamName").value.strip()[:40]
+    if not TEAM_CODE.match(new):
+        _el("teamErr").textContent = SERVER_SAYS["bad_code"]
+        return
+    if not name:
+        _el("teamErr").textContent = SERVER_SAYS["bad_name"]
+        _el("teamName").focus()
         return
     _busy(True)
     _el("teamErr").textContent = "Connecting..."
-    found = None
+    create = False
     try:
-        if code != team():
-            listing, status = await _rows(code, "key")
-            if listing is None:
-                _el("teamErr").textContent = _reach_error(status)
+        if not (token() and new == code()):
+            status, info = await rpc("casebook_code_info", {"p_code": new}, key="")
+            if status != 200 or not isinstance(info, dict):
+                _el("teamErr").textContent = server_error(status, info)
                 return
-            found = [r["key"] for r in listing]
-            if not found and state["new_ok"] != code:
-                _ask_new(code)
+            if info.get("exists") and not info.get("open"):
+                _el("teamErr").textContent = (f"Team {new} is closed to new members. "
+                                              "Ask its leader to open it in Settings.")
                 return
-        msg = await join(code, name)
+            if not info.get("exists") and state["new_ok"] != new:
+                _ask_new(new)
+                return
+            create = not info.get("exists")
+        msg, found, joined = await join(new, name, create)
     finally:
         _busy(False)
     _el("teamErr").textContent = msg
     if not msg:
         close_dialog()
         if found is not None:
-            show_toast(joined_text(code, found))
+            show_toast(joined_text(new, found, joined.get("created"), joined.get("leader")))
 
 
 def _code_input(event):
@@ -620,11 +821,13 @@ def show_toast(text):
 async def _on_local():
     _busy(True)
     try:
-        ok = await leave()
+        msg = await leave()
     finally:
         _busy(False)
-    if ok:
+    if not msg:
         close_dialog()
+    elif msg != "stay":
+        _el("teamErr").textContent = msg
 
 
 def _submit(event):
@@ -694,6 +897,8 @@ async def start(on_change=None):
     if team():
         set_status("saving")
         await refresh()
+        if token():
+            asyncio.ensure_future(check_me())       # the leader may have changed the code, or handed us the lead
     else:
         set_status("local")
         if not _get(K_ASKED, False):

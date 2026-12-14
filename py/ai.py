@@ -4,8 +4,9 @@ Two ways, decided once per page:
 - On your own computer, run.py answers at ai/ with the OpenAI key on that computer (local_ai.py).
   The page asks ai/status first; if run.py has a key, every request goes there and no team is needed.
 - On GitHub Pages there is no run.py, so requests go to the Supabase function
-  (supabase/functions/casebook-ai) with the team code. It uses the OpenAI key that someone in the
-  team added in Settings; the key is kept on the server and never comes back to the page.
+  (supabase/functions/casebook-ai) with this browser's member key. It uses the OpenAI key that the team
+  leader added in Settings (the key is kept on the server and never comes back to the page), and counts
+  each request against the daily limit the leader set for this member.
 Either way the instructions to the model live on the server side, so the page only says which
 task it wants and sends the text that task needs.
 """
@@ -60,7 +61,13 @@ async def _post(url, headers, payload):
 
 
 def _team_headers():
-    return {"apikey": sync.PUBLIC_KEY, "x-casebook-team": sync.team()}
+    return {"apikey": sync.PUBLIC_KEY, "x-casebook-member": sync.token()}
+
+
+def _not_member(data):
+    """The function says this browser is no longer in its team: let sync find out and tell the person."""
+    if data.get("not_member"):
+        asyncio.ensure_future(sync.refresh())
 
 
 async def ask(task, **fields):
@@ -68,10 +75,11 @@ async def ask(task, **fields):
     payload = {"task": task, **fields}
     if await is_local():
         status, data, err = await _post("ai", {}, payload)
-    elif not sync.team():
+    elif not sync.token():
         return None, NO_TEAM
     else:
         status, data, err = await _post(FUNCTION, _team_headers(), payload)
+        _not_member(data)
     if err:
         return None, err
     if not isinstance(data.get("result"), dict):
@@ -82,9 +90,10 @@ async def ask(task, **fields):
 async def team_key(task, **fields):
     """Settings: 'key_info', 'key_set' (key=, by=) or 'key_clear' for this browser's team.
     Returns (info, error message); info is {'last4', 'by', 'at'}, or None when the team has no key."""
-    if not sync.team():
+    if not sync.token():
         return None, NO_TEAM
     status, data, err = await _post(FUNCTION, _team_headers(), {"task": task, **fields})
+    _not_member(data)
     if err:
         return None, err
     info = data.get("info")
