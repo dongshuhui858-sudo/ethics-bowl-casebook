@@ -72,9 +72,11 @@ def assemble(rows):
             out.setdefault(key, {})[part] = rows[rk]
         else:
             out[key] = rows[rk]
-    for v in out.values():
-        if isinstance(v, list):
-            v.sort(key=lambda m: (m.get("o", m.get("t", 0)), m.get("id", "")))   # steps by order, marks by time
+    for key, v in out.items():
+        # Only the lists put together from one row per item are sorted. Other values can be lists too
+        # (an imported case's official questions are a list of strings) and stay as they are.
+        if PER_ITEM.match(key):
+            v.sort(key=lambda m: (m.get("o", m.get("t", 0)), m.get("id", "")) if isinstance(m, dict) else (0, ""))
     return out
 
 
