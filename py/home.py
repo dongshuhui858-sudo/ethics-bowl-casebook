@@ -7,6 +7,7 @@ from pyscript import document, window
 from pyscript.ffi import create_proxy
 
 import sync
+import settings
 from data import CASES
 from common import pad, esc, cover_html, note_count, add_tilt
 from importer import setup_import
@@ -147,4 +148,5 @@ state["start"] = state["last"] = window.performance.now()
 window.requestAnimationFrame(frame_proxy)
 
 # Then bring in the team's changes (the list of cases redraws if any arrive).
+settings.setup()
 await sync.start(render_index)

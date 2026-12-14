@@ -1,7 +1,8 @@
 /* The Casebook, in a quiet Apple-like style: system fonts, white space, soft cards, one blue accent.
-   Light and dark follow the device. The home page keeps its slowly turning ring of photographs. */
+   Light by default; Dark or Automatic (follow the device) can be chosen in Settings.
+   The home page keeps its slowly turning ring of photographs. */
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
   --bg: light-dark(#fbfbfd, #000000);
   --bg2: light-dark(#f5f5f7, #161617);
   --card: light-dark(#ffffff, #1c1c1e);
@@ -21,8 +22,8 @@
   --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "Segoe UI", Roboto, Arial, sans-serif;
   --display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", "Segoe UI", Roboto, Arial, sans-serif;
 }
-:root[data-theme=light] { color-scheme: light; }
 :root[data-theme=dark] { color-scheme: dark; }
+:root[data-theme=auto] { color-scheme: light dark; }
 * { box-sizing: border-box; min-width: 0; }
 html { scroll-padding-top: 90px; -webkit-font-smoothing: antialiased; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.55 var(--sans); letter-spacing: -.01em; overflow-x: clip; }
@@ -47,8 +48,13 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .imp { background: var(--bg2); border-radius: 980px; padding: 6px 14px; min-height: 32px; font-size: 13px; font-weight: 500; transition: background .2s; }
 .imp:hover { background: color-mix(in srgb, var(--bg2) 80%, var(--ink) 8%); }
 .top nav a, .imp { white-space: nowrap; }
-@media (max-width: 900px) { .top { grid-template-columns: auto 1fr; } .top .here { display: none; } }
-@media (max-width: 700px) { .top nav { gap: 12px; } .top nav .hide-s { display: none; } }
+/* The Settings button: an icon, with its name when there is room */
+.setbtn { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 8px 2px; font-size: 14px; color: var(--soft); white-space: nowrap; transition: color .2s; }
+.setbtn:hover { color: var(--ink); }
+.setbtn svg { flex: none; }
+@media (max-width: 1180px) { .top { grid-template-columns: auto 1fr; } .top .here { display: none; } }
+@media (max-width: 900px) { .setbtn span { display: none; } }
+@media (max-width: 700px) { .top nav { gap: 14px; } .top nav .hide-s, .top .imp { display: none; } }   /* Import cases is also in Settings */
 
 /* ---------- Covers: the photograph with rounded corners and a soft shadow ---------- */
 .cov { position: relative; display: block; overflow: hidden; border-radius: 14px; background: var(--c, #8e8e93); box-shadow: 0 1px 2px rgba(0, 0, 0, .08), 0 16px 34px -14px rgba(0, 0, 0, .38); }
@@ -324,11 +330,27 @@ mark.fresh { color: inherit; border-radius: 4px; background: var(--accent-soft);
 .sync span { overflow: hidden; text-overflow: ellipsis; }
 .sync:hover span { color: var(--ink); }
 .sync i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #34c759; }
-.sync[data-s=local] i { background: none; box-shadow: inset 0 0 0 1.5px var(--soft); }
+.sync[data-s=local] i { display: none; }
+.sync[data-s=local] span { color: var(--accent); font-weight: 500; }
 .sync[data-s=saving] i { background: #ff9f0a; animation: pulse .9s ease-in-out infinite alternate; }
 .sync[data-s=offline] i { background: #ff3b30; }
 @keyframes pulse { to { opacity: .3; } }
-@media (max-width: 1180px) { .sync span { display: none; } .sync { min-width: 30px; justify-content: center; } }   /* the header has no room: dot only, the words are in its tooltip */
+@media (max-width: 520px) { .sync[data-s]:not([data-s=local]) span { display: none; } .sync { min-width: 24px; justify-content: center; } }   /* a phone: the dot only, the team is in Settings */
+
+/* The Settings sheet */
+.settings .set-label { font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--soft); margin: 22px 0 8px; }
+.settings h2 + .set-label { margin-top: 10px; }
+.set-group { background: var(--bg2); border-radius: 14px; padding: 0 16px; }
+.set-row { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 11px 0; font-size: 15px; }
+.set-row + .set-row { border-top: 1px solid var(--line); }
+.set-row b { font-weight: 500; text-align: right; overflow-wrap: anywhere; }
+.settings .set-hint { margin: 8px 0 10px; font-size: 13px; color: var(--soft); }
+.seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 11px; background: var(--bg2); }
+.seg button { padding: 6px 16px; min-height: 32px; border-radius: 8px; font-size: 14px; font-weight: 500; color: var(--soft); transition: background .2s, color .2s; }
+.seg button:hover { color: var(--ink); }
+.seg button[aria-checked=true] { color: var(--ink); background: light-dark(#ffffff, #3a3a3c); box-shadow: 0 1px 3px rgba(0, 0, 0, .14); }
+.sheet .row2.end { justify-content: flex-end; margin-top: 26px; }
+.btn.primary .soft { color: inherit; }
 
 /* ---------- Loading screen while Python starts ---------- */
 #loader { position: fixed; inset: 0; z-index: 100; background: var(--bg); color: var(--ink); display: grid; place-items: center; transition: opacity .5s, visibility .5s; }

@@ -13,21 +13,34 @@ import sys
 import webbrowser
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-Handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=HERE)
+
+
+class NoCache(http.server.SimpleHTTPRequestHandler):
+    """Tell the browser to check for a newer file on every visit.
+    Without this it may keep showing an old copy of the CSS or the Python files after they change."""
+
+    def end_headers(self):
+        self.send_header("Cache-Control", "no-cache")
+        super().end_headers()
+
+
+Handler = functools.partial(NoCache, directory=HERE)
 
 
 class Server(socketserver.TCPServer):
     allow_reuse_address = True
 
 
-for port in range(8000, 8011):          # use the first free port from 8000 to 8010
+# Its own ports, not 8000: the browser keeps files per address, so a site that once ran on 8000
+# (such as the original task2c) could otherwise show its old files here.
+for port in range(8200, 8211):          # use the first free port from 8200 to 8210
     try:
         server = Server(("127.0.0.1", port), Handler)
         break
     except OSError:
         continue
 else:
-    raise SystemExit("Ports 8000 to 8010 are all busy. Close other servers and try again.")
+    raise SystemExit("Ports 8200 to 8210 are all busy. Close other servers and try again.")
 
 url = f"http://localhost:{port}/index.html"
 print(f"The Casebook is running at {url}")

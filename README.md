@@ -10,7 +10,8 @@ A study site for the NHSEB (National High School Ethics Bowl) 2026-27 regional c
 - **Case text:** read the case, select words to mark them as a key fact, a tension or a question, and write a note beside each mark. Select a word you do not know, such as *charter school*, and choose **Define**: the AI helper explains it and what it means in this case, and you can save it as a key term.
 - **Both sides:** each case is broken into discussion questions, with one side on the left and the other on the right, ending in a dialectical view that takes something from both. Not happy with how a side is put? Select the words, choose **Rework**, say what is wrong, and pick one of the AI helper's options to replace them. The original can be restored at any time.
 - **Notes:** every mark and note for the case in one place, then your team's argument: where you land, the **logic chain** that gets you there step by step, the strongest point against you and the questions you expect. **Stress-test our argument** has the AI helper play a sharp opposing team: it finds the weak links in the chain, raises objections and asks what a judge might ask.
-- **Team notebook:** everyone who enters the same team code shares one set of marks and notes, saved online in Supabase. The dot in the header shows whether your changes have reached the team. Without a team code, notes stay in your browser only.
+- **Team notebook:** everyone who enters the same team code shares one set of marks and notes, saved online in Supabase. The team button in the header shows your team and whether your changes have reached it; without a team it reads **Join a team**, and notes stay in your browser only.
+- **Settings:** the button at the right of the header. Join or change your team, choose Light (the default), Dark or Automatic, and import the case set.
 - **Import cases:** choose the official case set PDF and the site reads it in the browser, splits it into the fifteen cases and fills in the official text and discussion questions. Nothing is uploaded.
 
 Switch between sections, or move to the previous or next case, with the dial at the bottom of each case page.
@@ -41,7 +42,7 @@ PyScript loads the `.py` files over the web, so opening `index.html` directly do
 python3 run.py
 ```
 
-This opens the site in your browser. You can also run `python3 -m http.server 8000` in this folder and open http://localhost:8000.
+This opens the site in your browser, at http://localhost:8200 or the next free port. It tells the browser not to keep old copies of the files, so a change shows up on the next reload.
 
 The first visit needs an internet connection to download Python for the browser.
 
@@ -55,6 +56,7 @@ The first visit needs an internet connection to download Python for the browser.
 | `py/data.py` | Every case: title, cover photo, retold text, discussion questions, both sides, dialectical view |
 | `py/common.py` | Shared pieces: covers, saving notes in the browser |
 | `py/sync.py` | The team notebook: sending changes to Supabase, fetching teammates' changes, the team dialog |
+| `py/settings.py` | The Settings sheet: team, light or dark, importing cases |
 | `py/ai.py` | Asks the AI helper through the Supabase Edge Function |
 | `supabase/setup.sql` | Creates the team notebook table, its access rules and the AI usage counter in Supabase |
 | `supabase/functions/casebook-ai/index.ts` | The Edge Function that holds the OpenAI key and answers the AI helper's three jobs |

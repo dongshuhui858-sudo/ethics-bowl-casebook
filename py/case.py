@@ -20,6 +20,7 @@ from pyscript.ffi import create_proxy, to_js
 
 import ai
 import sync
+import settings
 from data import CASES
 from common import (real, pad, esc, cover_html, load, save, add_tilt, key_highlights, key_own_text,
                     key_version, key_notes, key_official, key_chain, key_sides, key_stress)
@@ -1259,4 +1260,5 @@ render()
 document.body.classList.add("ready")
 
 # Then bring in the team's changes.
+settings.setup()
 await sync.start(team_changed)

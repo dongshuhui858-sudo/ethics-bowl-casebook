@@ -461,7 +461,7 @@ def _draw_chip():
         return
     t, s = team(), state["status"]
     if not t:
-        s, text, tip = "local", "Just this browser", "Notes are saved only in this browser. Click to work with your team."
+        s, text, tip = "local", "Join a team", "Notes are saved only in this browser. Click to work with your team."
     elif s == "offline":
         text = "Offline"
         tip = (f"{_reach_error(state['code'])} Your changes are kept in this browser and sent to team {t} "
