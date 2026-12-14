@@ -677,14 +677,23 @@ async def run_rework(token, sel, complaint):
     side = sel["f"] != "dialectic"
     html = ""
     for i, o in enumerate(page["pop"]["options"]):
-        extra = ""
-        if side and o["who"] and not same_thinker(o["who"], who):
-            whole = " The rest of the side is rewritten to match." if o["passage"] else ""
-            extra += f'<small class="ow">Now argues from {esc(o["who"])}, not {esc(who)}.{whole}</small>'
+        # Laid out like a side: the thinker, the new words, the quote, then what this option does.
+        top = changed = ""
+        if side:
+            thinker = o["who"] or who
+            changed = o["who"] and not same_thinker(o["who"], who)
+            top = f'<b class="owho">{esc(thinker)}</b>'
+            if changed:
+                whole = "The whole side is rewritten from this view." if o["passage"] else "Only your selected words change."
+                changed = f'<small class="ow">Changes the thinker from {esc(who)}. {whole}</small>'
+        quote = ""
         if side and o["quote"]:
-            extra += f'<small class="oq">&ldquo;{esc(o["quote"]["text"])}&rdquo; {esc(o["quote"]["by"] or o["who"] or who)}</small>'
-        html += (f'<button class="opt" data-pop="use" data-n="{i}"><span>{esc(o["text"])}</span>{extra}'
-                 f'<small>{esc(o["why"])}</small></button>')
+            q = o["quote"]
+            by = q["by"] or o["who"] or who
+            quote = (f'<small class="oq">&ldquo;{esc(q["text"])}&rdquo;'
+                     f'<i>{esc(by)}{", " + esc(q["source"]) if q["source"] else ""}</i></small>')
+        html += (f'<button class="opt" data-pop="use" data-n="{i}">{top}<span>{esc(o["text"])}</span>{quote}'
+                 f'{changed or ""}<small>{esc(o["why"])}</small></button>')
     pop_body('<p class="pick">Choose one to replace the words you selected.</p>' + html)
 
 
@@ -733,8 +742,9 @@ def use_option(n):
         elif moved:
             edits[f + ".who"] = option["who"]
             edits[f + ".quote"] = {}
-        if option["quote"]:
-            edits[f + ".quote"] = option["quote"]
+        _, current = side_parts(f, edits)
+        if option["quote"] and not (current and same_quote(option["quote"]["text"], current["text"])):
+            edits[f + ".quote"] = option["quote"]     # a new quote; the side's own one stays unmarked
     if moved and option["passage"]:
         # A new thinker: the whole side is rewritten so all of it argues from the new view.
         edits[f] = option["passage"]
@@ -839,6 +849,12 @@ def side_parts(f, edits=None):
     else:
         quote = None
     return who, quote
+
+
+def same_quote(a, b):
+    """The same quote, give or take punctuation, capitals or a few words cut from either end."""
+    a, b = (re.sub(r"[^a-z]+", " ", str(x).lower()).strip() for x in (a, b))
+    return bool(a) and bool(b) and (a == b or (min(len(a), len(b)) > 30 and (a in b or b in a)))
 
 
 def same_thinker(a, b):

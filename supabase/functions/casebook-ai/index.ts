@@ -66,9 +66,11 @@ This passage argues from the view of ${clip(p.who, 200)}${p.label ? ` (answer: $
 ${p.quote ? `Its supporting quote: "${clip(p.quote, 600)}" (${clip(p.quote_source, 200)})\n` : ""}The team selected these words: "${clip(p.selected, 1500)}"
 What the team is not satisfied with: "${clip(p.complaint, 800) || "They did not say. Make it stronger and clearer."}"
 
-Write 3 different replacements for the selected words only. Each must read naturally in place of the selected words, keep the same ethical framework unless the team's complaint asks for a different one, and take a different approach from the other two. Whatever view an option argues from, it must still reach the same answer to the discussion question as the passage does now.
-For each option, also name the thinker or ethical framework the whole passage argues from once the new words are in: the same as now unless the option changes it. If the option changes it, also rewrite the whole passage so that all of it argues from the new view and uses the new words; otherwise give null for the passage. If the option changes it, or the supporting quote no longer fits, give a short quote that supports the passage, but only a quote you are certain is real and exactly worded, with who said it and the work it comes from. If you are not certain, give null.
-Return {"options": [{"text": the replacement words, "why": one short sentence on what this option does differently, "who": the thinker or framework, "passage": null or the whole rewritten passage, "quote": null or {"text": the exact quote, "by": who said it, "source": the work it comes from}}]}.`,
+Write 3 options. Each replaces the selected words only and must read naturally in their place. Whatever view an option argues from, it must still reach the same answer to the discussion question as the passage does now.
+If the team's complaint asks for a particular thinker or school of thought, all 3 options must argue from it, each in a different way. Otherwise keep the passage's thinker unless the complaint asks for a change, and give the 3 options different approaches.
+Every option must name the thinker it argues from (a person, not only a school of thought) and give a supporting quote by that thinker: a real, well-known passage whose exact words you are certain of, with the work it comes from. Never invent or paraphrase a quote. If the option keeps the passage's thinker and the supporting quote above still fits, give that same quote again.
+If an option argues from a different thinker than the passage does now, also rewrite the whole passage so that all of it argues from that thinker and uses the new words; otherwise give null for the passage.
+Return {"options": [{"text": the replacement words, "why": one short sentence on what this option does differently, "who": the thinker, "passage": null or the whole rewritten passage, "quote": {"text": the exact quote, "by": who said it, "source": the work it comes from}}]}.`,
 };
 
 // Call one of the database functions that only this function (the service role) may use.
@@ -156,9 +158,9 @@ Deno.serve(async (req: Request) => {
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
     body: JSON.stringify({
       model: MODEL,
-      reasoning_effort: "low",
+      reasoning_effort: task === "alternatives" ? "medium" : "low",   // finding exact quotes needs more care
       response_format: { type: "json_object" },
-      max_completion_tokens: 4000,
+      max_completion_tokens: 8000,
       messages: [{ role: "system", content: VOICE }, { role: "user", content: makePrompt(body) }],
     }),
   });
