@@ -5,6 +5,7 @@
     "./py/sync.py": "./sync.py",
     "./py/ai.py": "./ai.py",
     "./py/importer.py": "./importer.py",
-    "./py/settings.py": "./settings.py"
+    "./py/settings.py": "./settings.py",
+    "./py/thinkers.py": "./thinkers.py"
   }
 }

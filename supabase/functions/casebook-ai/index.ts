@@ -73,6 +73,32 @@ If the team's complaint asks for a particular thinker or school of thought, all 
 Every option must name the thinker it argues from (a person, not only a school of thought) and give a supporting quote by that thinker: a real, well-known passage whose exact words you are certain of, with the work it comes from. Never invent or paraphrase a quote. If the option keeps the passage's thinker and the supporting quote above still fits, give that same quote again.
 If an option argues from a different thinker than the passage does now, also rewrite the whole passage so that all of it argues from that thinker and uses the new words; otherwise give null for the passage.
 Return {"options": [{"text": the replacement words, "why": one short sentence on what this option does differently, "who": the thinker, "passage": null or the whole rewritten passage, "quote": {"text": the exact quote, "by": who said it, "source": the work it comes from}}]}.`,
+
+  relate: (p) => {
+    const asObject = (x: unknown): Payload => (x && typeof x === "object" && !Array.isArray(x) ? x as Payload : {});
+    const who = (x: Payload) => {
+      let line = clip(x.name, 120) || "(unknown)";
+      if (x.idea) line += ` (key idea, as the site puts it: ${clip(x.idea, 400)})`;
+      if (x.side) line += `\n  In this case they argue the side "${clip(x.side, 1500)}"`;
+      return line;
+    };
+    const a = asObject(p.a), b = asObject(p.b);
+    const ask = clip(p.ask, 300);
+    // From a case page there is a case and its question; from the Thinkers page there is neither.
+    const kase = p.question ? `Case: ${clip(p.case_title, 200)}\nDiscussion question: "${clip(p.question, 800)}"\n` : "";
+    return `${kase}Thinker A: ${who(a)}
+Thinker B: ${who(b)}
+${ask ? `The team also asks: "${ask}"\n` : ""}
+Explain how these two thinkers relate, for a high school Ethics Bowl team${kase ? " preparing this case" : ""}. Be accurate about history: say that one read, answered or influenced the other only if that is well established. Do not quote either thinker; describe their views in your own words.
+Return {
+ "connection": 1 or 2 sentences on how they are connected (influence, reply, shared tradition, or none),
+ "agree": 1 or 2 sentences on where they agree,
+ "disagree": 1 or 2 sentences on where they split, and why it matters,
+ "in_this_case": ${kase ? "2 sentences on how that difference plays out on the discussion question" : "null"},
+ "reply": 1 or 2 sentences on how ${clip(a.name, 120) || "A"} might answer ${clip(b.name, 120) || "B"} in a round,
+ "answer": ${ask ? "1 to 3 sentences answering the team's own question" : "null"}
+}`;
+  },
 };
 
 // Call one of the database functions that only this function (the service role) may use.

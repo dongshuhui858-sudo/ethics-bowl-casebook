@@ -71,7 +71,7 @@ def _not_member(data):
 
 
 async def ask(task, **fields):
-    """Run one task ('define', 'stress' or 'alternatives'). Returns (result, error message)."""
+    """Run one task ('define', 'stress', 'alternatives' or 'relate'). Returns (result, error message)."""
     payload = {"task": task, **fields}
     if await is_local():
         status, data, err = await _post("ai", {}, payload)

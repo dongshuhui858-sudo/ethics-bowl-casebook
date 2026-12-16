@@ -95,6 +95,38 @@ def make_prompt(task, p):
                 "Return {\"options\": [{\"text\": the replacement words, \"why\": one short sentence on what this "
                 "option does differently, \"who\": the thinker, \"passage\": null or the whole rewritten passage, "
                 "\"quote\": {\"text\": the exact quote, \"by\": who said it, \"source\": the work it comes from}}]}.")
+    if task == "relate":
+        def who(x):
+            x = x if isinstance(x, dict) else {}
+            line = clip(x.get("name"), 120) or "(unknown)"
+            if x.get("idea"):
+                line += f" (key idea, as the site puts it: {clip(x.get('idea'), 400)})"
+            if x.get("side"):
+                line += f"\n  In this case they argue the side \"{clip(x.get('side'), 1500)}\""
+            return line
+        a, b = (p.get(k) if isinstance(p.get(k), dict) else {} for k in ("a", "b"))
+        ask = clip(p.get("ask"), 300)
+        # From a case page there is a case and its question; from the Thinkers page there is neither.
+        case = (f"Case: {clip(p.get('case_title'), 200)}\n"
+                f"Discussion question: \"{clip(p.get('question'), 800)}\"\n") if p.get("question") else ""
+        return (f"{case}"
+                f"Thinker A: {who(a)}\n"
+                f"Thinker B: {who(b)}\n"
+                + (f"The team also asks: \"{ask}\"\n" if ask else "") +
+                "\nExplain how these two thinkers relate, for a high school Ethics Bowl team"
+                + (" preparing this case" if case else "") + ". Be accurate about "
+                "history: say that one read, answered or influenced the other only if that is well established. "
+                "Do not quote either thinker; describe their views in your own words.\n"
+                "Return {\n"
+                ' "connection": 1 or 2 sentences on how they are connected (influence, reply, shared tradition, '
+                'or none),\n'
+                ' "agree": 1 or 2 sentences on where they agree,\n'
+                ' "disagree": 1 or 2 sentences on where they split, and why it matters,\n'
+                ' "in_this_case": ' + ("2 sentences on how that difference plays out on the discussion question"
+                                       if case else "null") + ',\n'
+                f' "reply": 1 or 2 sentences on how {clip(a.get("name"), 120) or "A"} might answer '
+                f'{clip(b.get("name"), 120) or "B"} in a round,\n'
+                ' "answer": ' + ("1 to 3 sentences answering the team's own question" if ask else "null") + "\n}")
     return None
 
 

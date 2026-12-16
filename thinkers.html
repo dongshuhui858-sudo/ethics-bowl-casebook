@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Thinkers | The Casebook</title>
+<!-- PyScript runs our Python in the browser -->
+<link rel="stylesheet" href="https://pyscript.net/releases/2025.10.3/core.css">
+<script type="module" src="https://pyscript.net/releases/2025.10.3/core.js"></script>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body class="thinkers-page">
+<div id="loader" aria-live="polite">
+  <div class="in">
+    <span class="mark">The Casebook</span>
+    <span class="sc">Gathering the thinkers</span>
+    <div class="bar"><i></i></div>
+    <p class="slow">Still loading. The first visit needs an internet connection to download Python; after that it is quicker.</p>
+  </div>
+</div>
+
+<header class="top">
+  <span class="here sc">Ethics Bowl regionals 2026-27</span>
+  <a class="mark" href="index.html">The Casebook</a>
+  <nav><a href="index.html" class="hide-s">Home</a><a href="index.html#all" class="hide-xs">All cases</a><a href="thinkers.html" aria-current="page">Thinkers</a></nav>
+</header>
+
+<main class="thk">
+  <div class="thk-head">
+    <div>
+      <h1 class="disp">Thinkers</h1>
+      <p id="thkLead"></p>
+    </div>
+    <div class="seg" role="group" aria-label="Show the thinkers">
+      <button data-view="net" aria-pressed="true">Network</button>
+      <button data-view="schools" aria-pressed="false">Schools</button>
+      <button data-view="time" aria-pressed="false">Timeline</button>
+    </div>
+  </div>
+  <section id="thkBody" aria-live="polite"></section>
+</main>
+
+<script type="py" src="./py/thinkers_page.py" config="./pyscript.json"></script>
+</body>
+</html>

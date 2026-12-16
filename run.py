@@ -86,6 +86,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 class Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
     allow_reuse_address = True
     daemon_threads = True               # an AI answer takes a few seconds; keep serving pages meanwhile
+    request_queue_size = 64             # the page asks for all its Python files at once; 5 (the default) drops some
 
     def handle_error(self, request, client_address):
         # Opening another page while one is still loading makes the browser drop the files it no

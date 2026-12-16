@@ -2,9 +2,11 @@
 
 Case text:  read the case, select words, mark them (key fact, tension, question), write margin notes,
             or ask the AI helper to define them and save the definition as a key term.
-Both sides: each discussion question with one side on the left and one on the right,
-            ending in a dialectical view. Select words in a side and ask the AI helper for other
-            ways to put them; choose one and it replaces the words for the whole team.
+Both sides: every side of the case on one timeline, in the order of its thinker's time: side A
+            above a blue bar, side B below an orange one; or the case's thinkers grouped by school. Then
+            the dialectical view. A thinker's name opens their card, where the AI helper can say how two
+            thinkers relate. Select words in a side and ask the AI helper for other ways to put them;
+            choose one and it replaces the words for the whole team.
 Notes:      everything you marked, your team's position, the logic chain behind it, and a stress test
             in which the AI helper looks for the weak links.
 """
@@ -21,6 +23,7 @@ from pyscript.ffi import create_proxy, to_js
 import ai
 import sync
 import settings
+import thinkers
 from data import CASES
 from common import (real, pad, esc, cover_html, load, save, add_tilt, key_highlights, key_own_text,
                     key_version, key_notes, key_official, key_chain, key_sides, key_stress)
@@ -772,11 +775,19 @@ def on_pop_click(event):
         suggest()
     elif action == "use":
         use_option(int(b.getAttribute("data-n")))
+    elif action == "relate":
+        relate()
+    elif action == "goside":
+        close_pop()
+        go_side(b.getAttribute("data-f"))
 
 
 def on_pop_key(event):
     if event.key == "Escape" and not pop.hidden:
         close_pop()
+    elif event.key == "Enter" and real(event.target) is not None and event.target.id == "tkWhat":
+        event.preventDefault()
+        relate()
 
 
 # =====================================================================
@@ -788,24 +799,10 @@ def noise(i, j):
     return x - math.floor(x)
 
 
-def scatter_squares(seed):
-    """Two columns of squares that start scattered and gather at the spine."""
-    out = ""
-    for r in range(9):
-        for side in ("A", "B"):
-            k = r * 2 + (0 if side == "A" else 1)
-            direction = -1 if side == "A" else 1
-            x = round(direction * (60 + noise(seed, k) * 260))
-            y = round((noise(seed + 7, k) - 0.5) * 260)
-            d = round(noise(seed + 3, k) * 350)
-            out += f'<i style="background:var(--side{side});--x:{x}px;--y:{y}px;--d:{d}ms;"></i>'
-    return out
-
-
 def merge_squares():
     """At the end the two colours meet in one column."""
     out = ""
-    for r in range(10):
+    for r in range(4):
         for c in range(2):
             is_a = (r + c) % 2 == 0
             k = r * 2 + c
@@ -897,51 +894,317 @@ def quote_html(quote, who):
             f'{check}</blockquote>')
 
 
+def who_html(who):
+    """The side's thinker. A thinker the Casebook knows opens their card."""
+    t = thinkers.find(who)
+    if t is None:
+        return f'<div class="who">{esc(who)}</div>'
+    return (f'<button class="who" data-thinker="{t["key"]}">{esc(who)}'
+            f'<span aria-hidden="true"> &rsaquo;</span></button>')
+
+
 def side_html(s, cls, f, edits, rows):
     who, quote = side_parts(f, edits)
-    return (f'<div class="side {cls}"><h3>{esc(s["label"])}</h3><div class="who">{esc(who)}</div>'
+    return (f'<div class="side {cls}"><h3>{esc(s["label"])}</h3>{who_html(who)}'
             f'{side_para(f, edits)}{edited_line(f, edits, rows)}{quote_html(quote, who)}</div>')
 
 
-def reveal(entries, observer):
-    for entry in entries:
-        if entry.isIntersecting:
-            entry.target.classList.add("in")
-            observer.unobserve(entry.target)
+# ---------- the sides on a timeline: side A above the bar, side B below, in the order of their thinkers' time ----------
+
+def case_thinkers(edits):
+    """The thinkers on this case's sides, as the team left them (a rework can change a side's thinker).
+    [{'t': thinker or None, 'who': name, 'key': id, 'at': [(question index, 'a' or 'b', label)]}]"""
+    found = {}
+    for qi, q in enumerate(CASES[page["ci"]]["questions"]):
+        for side in ("a", "b"):
+            who, _ = side_parts(f"q{qi}-{side}", edits)
+            t = thinkers.find(who)
+            key = t["key"] if t else "?" + re.sub(r"[^a-z]+", "-", who.lower()).strip("-")
+            entry = found.setdefault(key, {"t": t, "who": t["short"] if t else who, "key": key, "at": []})
+            entry["at"].append((qi, side, q["side_" + side]["label"]))
+    return list(found.values())
 
 
-reveal_proxy = proxy(reveal)
+def at_tags(at):
+    return "".join(f'<em class="{side}">Q{qi + 1} {side.upper()}</em>' for qi, side, _ in at)
+
+
+def strip_schools(entries):
+    groups = {}
+    for e in entries:
+        groups.setdefault(e["t"]["school"] if e["t"] else "", []).append(e)
+    order = [s[0] for s in thinkers.SCHOOLS] + [""]
+    html = ""
+    for sid in order:
+        if sid not in groups:
+            continue
+        name = thinkers.SCHOOL[sid]["name"] if sid else "Other thinkers"
+        style = f'--sc:{thinkers.colour_css(sid)}' if sid else "--sc:var(--soft)"
+        people = "".join(f'<button class="tchip" data-thinker="{esc(e["key"])}">{esc(e["who"])}'
+                         f'<span class="tags">{at_tags(e["at"])}</span></button>' for e in groups[sid])
+        html += f'<div class="tsch" style="{style}"><span class="tsn">{esc(name)}</span><div>{people}</div></div>'
+    return f'<div class="tschools">{html}</div>'
+
+
+def side_slots(edits):
+    """Every side of the case in the order of its thinker's time, and the column where its card starts.
+    A card is two columns wide. Two cards on the same row start at least two columns apart, so they do not
+    overlap; each next card starts at least one column further on, so the marks on the bar keep the order
+    of time. Returns (sides, number of columns); a side is {f, qi, side, label, who, t, col}."""
+    items = []
+    for qi, q in enumerate(CASES[page["ci"]]["questions"]):
+        for side in ("a", "b"):
+            f = f"q{qi}-{side}"
+            who, _ = side_parts(f, edits)
+            items.append({"f": f, "qi": qi, "side": side, "label": q["side_" + side]["label"], "who": who,
+                          "t": thinkers.find(who)})
+    items.sort(key=lambda s: (s["t"] is None, s["t"]["year"] if s["t"] else 0, s["qi"], s["side"]))
+    last, last_on = -1, {"a": -2, "b": -2}
+    for s in items:
+        s["col"] = max(last + 1, last_on[s["side"]] + 2)
+        last = last_on[s["side"]] = s["col"]
+    return items, last + 2
+
+
+def side_card(s, edits, rows):
+    f, t = s["f"], s["t"]
+    _, quote = side_parts(f, edits)
+    year = f'<span class="yr">{thinkers.year_label(t["year"])}</span>' if t else ""
+    hl = page.get("hlq")
+    dim = " dim" if hl is not None and hl != s["qi"] else ""
+    return (f'<article class="side tcard {s["side"]}{dim}" data-side="{f}" style="grid-column:{s["col"] + 1} / span 2">'
+            f'<div class="tch"><button class="qt" data-hlq="{s["qi"]}" aria-label="Question {s["qi"] + 1}">'
+            f'Q{s["qi"] + 1}</button><h3>{esc(s["label"])}</h3></div>'
+            f'<div class="twho">{who_html(s["who"])}{year}</div>'
+            f'{side_para(f, edits)}{edited_line(f, edits, rows)}{quote_html(quote, s["who"])}</article>')
+
+
+def bar_html(cols, items, seed):
+    """The bar the sides hang from: a row of side A's colour over a row of side B's. Its squares start
+    scattered, A's above and B's below, and gather into the bar from left to right."""
+    n = cols * 7
+
+    def row(side, sign):
+        out = ""
+        for k in range(n):
+            x = round((noise(seed + sign, k) - 0.5) * 160)
+            y = round(sign * (24 + noise(seed + 7 + sign, k) * 120))
+            d = round(k / n * 600 + noise(seed + 3, k + sign) * 250)
+            out += f'<i style="--x:{x}px;--y:{y}px;--d:{d}ms"></i>'
+        return f'<div class="trow {side}">{out}</div>'
+
+    marks = "".join(f'<b class="mk {s["side"]}" style="grid-column:{s["col"] + 1} / span 2"></b>' for s in items)
+    return f'<div class="tbar" aria-hidden="true">{row("a", -1)}{row("b", 1)}</div>{marks}'
+
+
+def question_key():
+    hl = page.get("hlq")
+    return '<div class="qkey">' + "".join(
+        f'<button class="qk{" on" if hl == i else ""}" data-hlq="{i}" aria-pressed="{"true" if hl == i else "false"}">'
+        f'<b>Q{i + 1}</b><span>{esc(q["question"])}</span></button>'
+        for i, q in enumerate(CASES[page["ci"]]["questions"])) + "</div>"
 
 
 def render_sides():
     ci = page["ci"]
-    c = CASES[ci]
-    qs = c["questions"]
+    if page.get("sides_case") != ci:                   # a new case: no question picked out, timeline at the start
+        page["sides_case"], page["hlq"] = ci, None
+        keep_x = 0
+    else:
+        old = real(el("p-sides").querySelector(".tl-scroll"))
+        keep_x = old.scrollLeft if old is not None else 0
     edits, rows = load(key_sides(ci), {}), sync.base()
-    spine = "".join(f'<i style="background:var(--sideA);opacity:{1 - r * 0.058:.2f}"></i>'
-                    f'<i style="background:var(--sideB);opacity:{1 - r * 0.058:.2f}"></i>' for r in range(16))
-    blocks = "".join(f"""<section class="qblock">
-        <div class="qbox"><div class="sc">Question {i + 1} of {len(qs)}</div><p>{esc(q["question"])}</p></div>
-        <div class="pair">{side_html(q["side_a"], "a", f"q{i}-a", edits, rows)}<div class="dots" aria-hidden="true">{scatter_squares(ci * 10 + i)}</div>{side_html(q["side_b"], "b", f"q{i}-b", edits, rows)}</div>
-      </section>""" for i, q in enumerate(qs))
+    mode = page.get("strip", "time")
+    if mode == "time":
+        items, cols = side_slots(edits)
+        body = (f'{question_key()}<div class="tl-scroll"><div class="tl2" style="--cols:{cols}">'
+                f'{"".join(side_card(s, edits, rows) for s in items)}{bar_html(cols, items, ci * 10)}</div></div>')
+        legend = ('<span class="bs-legend"><i class="a"></i>Side A<span class="wide">above</span>'
+                  '<i class="b"></i>Side B<span class="wide">below</span></span>'
+                  '<span class="tl-move"><button data-tl="-1" aria-label="Earlier">&lsaquo;</button>'
+                  '<button data-tl="1" aria-label="Later">&rsaquo;</button></span>')
+    else:
+        body = f'<div class="tstrip">{strip_schools(case_thinkers(edits))}</div>'
+        legend = '<span class="bs-legend">The thinkers this case argues from, by school</span>'
     el("p-sides").innerHTML = f"""<div class="bs">
-      <div class="bs-head"><div class="l"><p>Select any words in a side to define them, or to ask for other ways to put them.</p></div>
-        <div class="spine" aria-hidden="true">{spine}</div><h2 class="disp">Both sides</h2></div>
-      {blocks}
+      <div class="bs-top"><h2 class="disp">Both sides</h2>
+        <p>Select any words in a side to define them, or to ask for other ways to put them.</p></div>
+      <div class="bs-tools"><div class="seg" role="group" aria-label="Show the sides">
+          <button data-strip="time" aria-pressed="{"true" if mode == "time" else "false"}">Timeline</button>
+          <button data-strip="school" aria-pressed="{"true" if mode == "school" else "false"}">Schools</button></div>
+        {legend}<a class="tall" href="thinkers.html">All thinkers &rsaquo;</a></div>
+      <section class="qblock tview">{body}</section>
       <section class="dl qblock"><div class="merge" aria-hidden="true">{merge_squares()}</div>
         <div class="box"><h3>A dialectical view</h3>{side_para("dialectic", edits)}{edited_line("dialectic", edits, rows)}</div>
       </section>
     </div>"""
     page["flash"] = None
+    scroller = real(el("p-sides").querySelector(".tl-scroll"))
+    if scroller is not None and keep_x:
+        scroller.scrollLeft = keep_x
     sections = el("p-sides").querySelectorAll(".qblock")
     if REDUCE or page["instant"]:
         page["instant"] = False
         for s in sections:
             s.classList.add("in")
+            s.classList.add("still")           # a redraw in place: no entrance
         return
-    observer = window.IntersectionObserver.new(reveal_proxy, to_js({"threshold": 0.3}))
-    for s in sections:
-        observer.observe(s)
+    window.setTimeout(reveal_proxy, 30)
+
+
+def reveal(*_):
+    for s in el("p-sides").querySelectorAll(".qblock"):
+        s.classList.add("in")
+
+
+reveal_proxy = proxy(reveal)
+
+
+def show_lit():
+    """With one question picked out, bring its first side into view if the timeline has moved past it."""
+    sc = real(el("p-sides").querySelector(".tl-scroll"))
+    card = real(el("p-sides").querySelector(".tcard:not(.dim)"))
+    if sc is None or card is None or page.get("hlq") is None:
+        return
+    gap = card.getBoundingClientRect().left - sc.getBoundingClientRect().left - 24
+    if gap < 0 or gap > sc.clientWidth * 0.5:
+        sc.scrollBy(to_js({"left": gap, "behavior": "auto" if REDUCE else "smooth"}))
+
+
+def go_side(f):
+    """Show one side's card on the timeline and light it up."""
+    page["strip"] = "time"
+    page["hlq"] = None
+    page["instant"] = True
+    hide_tool()
+    render_sides()
+    card = real(el("p-sides").querySelector(f'.tcard[data-side="{f}"]'))
+    if card is not None:
+        card.scrollIntoView(to_js({"block": "center", "inline": "center", "behavior": "auto" if REDUCE else "smooth"}))
+        card.classList.add("flash")
+
+
+# ---------- a thinker's card, and asking the AI helper how two thinkers relate ----------
+
+def entry_for(key):
+    edits = load(key_sides(page["ci"]), {})
+    for e in case_thinkers(edits):
+        if e["key"] == key:
+            return e
+    t = next((t for t in thinkers.THINKERS if t["key"] == key), None)
+    return {"t": t, "who": t["short"], "key": key, "at": []} if t else None
+
+
+def case_quotes_of(e):
+    """The quotes this case's sides use for this thinker, as the team left them."""
+    out = []
+    edits = load(key_sides(page["ci"]), {})
+    for qi, side, _ in e["at"]:
+        _, quote = side_parts(f"q{qi}-{side}", edits)
+        if quote and not any(same_quote(quote["text"], o["text"]) for o in out):
+            out.append(quote)
+    return out
+
+
+def open_thinker(key, qi=None):
+    """A thinker's card. qi is the question of the side it was opened from, if any: the AI helper's
+    answer is about that question."""
+    e = entry_for(key)
+    if e is None:
+        return
+    t = e["t"]
+    qs = CASES[page["ci"]]["questions"]
+    at = "".join(f'<button class="tat {side}" data-pop="goside" data-f="q{q_i}-{side}"><b>Question {q_i + 1}, side {side.upper()}</b>'
+                 f'<span>{esc(label)}</span></button>' for q_i, side, label in e["at"])
+    quotes = case_quotes_of(e)
+    if t:
+        quotes += [dict(q, by=t["short"]) for q in thinkers.all_quotes(t)
+                   if not any(same_quote(q["text"], o["text"]) for o in quotes)][:max(0, 2 - len(quotes))]
+    quote_block = "".join(quote_html(q, e["who"]) for q in quotes)
+    if t:
+        school = thinkers.SCHOOL[t["school"]]
+        head = (f'<div class="tkschool" style="--sc:{thinkers.colour_css(t["school"])}"><i></i>{esc(school["name"])}</div>'
+                f'<h3 class="term">{esc(t["name"])}</h3>'
+                f'<div class="tkmeta">{thinkers.years(t)}. Key work: <i>{esc(t["work"])}</i> ({thinkers.year_label(t["year"])})</div>'
+                f'<p>{esc(t["idea"])}</p><p class="here"><b>Useful for.</b> {esc(t["use"])} '
+                f'<a class="tkmore" href="thinkers.html#{t["key"]}">More on {esc(t["short"])} &rsaquo;</a></p>')
+        others = [(ci, qi, side, label) for ci, qi, side, label in thinkers.mentions(t) if ci != page["ci"]]
+        seen, links = set(), ""
+        for ci, qi, side, label in others:
+            if ci in seen:
+                continue
+            seen.add(ci)
+            links += f'<a href="case.html#c{pad(ci + 1)}-sides">{esc(CASES[ci]["title"])}</a>'
+        also = f'<div class="tksec">Also in</div><div class="tkalso">{links}</div>' if links else ""
+    else:
+        head = (f'<h3 class="term">{esc(e["who"])}</h3>'
+                f'<p class="here">Your team chose this thinker in a rework. The Casebook has no card for them yet.</p>')
+        also = ""
+    mine = [x for x in case_thinkers(load(key_sides(page["ci"]), {})) if x["key"] != key]
+    rest = [x for x in thinkers.in_order() if x["key"] != key and all(m["key"] != x["key"] for m in mine)]
+    opts = ""
+    if mine:
+        opts += '<optgroup label="In this case">' + "".join(
+            f'<option value="{esc(m["key"])}">{esc(m["who"])}</option>' for m in mine) + "</optgroup>"
+    opts += '<optgroup label="All thinkers">' + "".join(
+        f'<option value="{x["key"]}">{esc(x["short"])}</option>' for x in rest) + "</optgroup>"
+    on_screen = qi if qi is not None else (e["at"][0][0] if e["at"] else 0)
+    ask = (f'<div class="tksec"><span class="spark" aria-hidden="true">&#10022;</span>Ask the AI helper</div>'
+           f'<div class="tkask"><label for="tkWith">How does {esc(e["who"])} relate to</label>'
+           f'<select id="tkWith">{opts}</select>'
+           f'<input id="tkWhat" type="text" maxlength="300" placeholder="Anything in particular? (optional)">'
+           f'<button class="btn primary" data-pop="relate">Ask</button></div>'
+           f'<p class="tknote">On Question {on_screen + 1} of this case.</p><div class="pbody"></div>')
+    in_case = (f'<div class="tksec">In this case</div><div class="tkat">{at}</div>' if at else "")
+    show_pop("thinker", "Thinker", f'<div class="tk">{head}{in_case}{quote_block}{also}{ask}</div>',
+             key=key, ci=page["ci"], qi=on_screen)
+
+
+def thinker_brief(e, qi):
+    """What the AI helper is told about one thinker: who they are and, if they are on a side, that side."""
+    t = e["t"]
+    brief = {"name": t["name"] if t else e["who"], "idea": t["idea"] if t else "", "side": ""}
+    for q_i, side, label in e.get("at", []):
+        if q_i == qi:
+            brief["side"] = f'{label}: {side_text(f"q{qi}-{side}")}'
+            break
+    return brief
+
+
+def relate():
+    p = page["pop"]
+    if p is None or p.get("ci") != page["ci"]:
+        close_pop()
+        return
+    a, b = entry_for(p["key"]), entry_for(el("tkWith").value)
+    if a is None or b is None:
+        return
+    real(pop.querySelector("[data-pop=relate]")).disabled = True
+    pop_body(THINKING)
+    asyncio.ensure_future(run_relate(p["token"], a, b, p["qi"], el("tkWhat").value.strip()))
+
+
+async def run_relate(token, a, b, qi, what):
+    c = CASES[page["ci"]]
+    question = c["questions"][qi]["question"] if qi < len(c["questions"]) else c["question"]
+    result, err = await ai.ask("relate", case_title=c["title"], question=question,
+                               a=thinker_brief(a, qi), b=thinker_brief(b, qi), ask=what)
+    if not still_open(token):
+        return
+    real(pop.querySelector("[data-pop=relate]")).disabled = False
+    if err:
+        pop_body(error_html(err))
+        return
+    pop_body(relate_html(result, a["who"], b["who"], what))
+
+
+def relate_html(result, a, b, what):
+    parts = [("How they connect", result.get("connection")), ("Where they agree", result.get("agree")),
+             ("Where they split", result.get("disagree")), ("On this question", result.get("in_this_case")),
+             (f"How {a} might answer {b}", result.get("reply")),
+             ("Your question", result.get("answer") if what else None)]
+    html = "".join(f'<p class="rel"><b>{esc(h)}.</b> {esc(ai.text_of(v))}</p>' for h, v in parts if ai.text_of(v))
+    return html or error_html("The AI helper did not answer. Try again.")
 
 
 # =====================================================================
@@ -1235,6 +1498,28 @@ def on_notes_click(event):
 
 
 def on_sides_click(event):
+    b = real(event.target.closest("[data-hlq], [data-strip], [data-thinker], [data-tl]"))
+    if b is not None:
+        if b.hasAttribute("data-tl"):                  # move along the timeline, most of a screen at a time
+            sc = real(el("p-sides").querySelector(".tl-scroll"))
+            if sc is not None:
+                sc.scrollBy(to_js({"left": int(b.getAttribute("data-tl")) * sc.clientWidth * 0.75,
+                                   "behavior": "auto" if REDUCE else "smooth"}))
+        elif b.hasAttribute("data-hlq"):                 # pick out one question's two sides, or show all again
+            qi = int(b.getAttribute("data-hlq"))
+            page["hlq"] = None if page.get("hlq") == qi else qi
+            page["instant"] = True
+            render_sides()
+            show_lit()
+        elif b.hasAttribute("data-strip"):
+            page["strip"] = b.getAttribute("data-strip")
+            hide_tool()
+            render_sides()
+        else:
+            card = real(b.closest(".tcard"))
+            qi = int(re.match(r"q(\d+)", card.getAttribute("data-side")).group(1)) if card is not None else None
+            open_thinker(b.getAttribute("data-thinker"), qi)
+        return
     b = real(event.target.closest("[data-restore]"))
     if b is None or not window.confirm("Put back the original text of this side, with its own thinker and quote?"):
         return
@@ -1331,7 +1616,7 @@ def team_changed():
 # ---------- wire everything up once ----------
 for name, fn in (("mouseup", on_mouseup), ("keyup", on_keyup), ("touchend", on_touchend)):
     document.addEventListener(name, proxy(fn))
-document.addEventListener("scroll", proxy(on_scroll), to_js({"passive": True}))
+document.addEventListener("scroll", proxy(on_scroll), to_js({"passive": True, "capture": True}))   # the timeline too
 tool.addEventListener("mousedown", proxy(on_tool_mousedown))
 tool.addEventListener("click", proxy(on_tool_click))
 el("p-notes").addEventListener("input", proxy(on_notes_input))
