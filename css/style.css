@@ -274,6 +274,39 @@ textarea:focus, .field input:focus { outline: none; border-color: var(--accent);
 .tdl p { margin: 0; font-size: 16px; line-height: 1.55; }
 .tl-hint { margin: 2px 0 0; font-size: 13px; color: var(--soft); }
 
+.bs-h small { margin-right: 10px; font-family: var(--sans); font-size: 13px; font-weight: 600; letter-spacing: .02em; color: var(--soft); vertical-align: 4px; }
+.bs-h .bsn { display: none; }
+
+/* On a laptop or desktop the timeline fills the screen between the header (52px) and the dial (104px),
+   so the page does not scroll and nothing is left empty below. Its text grows and shrinks with the
+   window's height, and quotes show more lines on taller screens. */
+@media (min-width: 761px) {
+  body.sides-fit .chead { display: none; }
+  body.sides-fit main { padding-bottom: 0; }
+  body.sides-fit .bs { max-width: none; height: calc(100vh - 156px); height: calc(100dvh - 156px); display: flex; flex-direction: column; padding-top: 12px; padding-bottom: 8px; }
+  body.sides-fit .tview { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  body.sides-fit .tl-scroll { flex: 1; min-height: 0; overflow: auto; padding-top: 6px; padding-bottom: 6px; }
+  body.sides-fit .tl2 { height: 100%; grid-template-rows: 1fr 34px 1fr;
+    grid-template-columns: repeat(var(--cols), minmax(clamp(160px, 9vh + 100px, 220px), 1fr)) minmax(clamp(380px, 30vh + 160px, 520px), 1.5fr) max(3vw, 16px); }
+  body.sides-fit .tcard { padding: clamp(9px, 1.3vh, 16px) clamp(12px, 1.5vh, 18px); }
+  body.sides-fit .tcard.a { margin-bottom: 10px; } body.sides-fit .tcard.b { margin-top: 10px; }
+  body.sides-fit .tcard::after { height: 10px; }
+  body.sides-fit .tcard.a::after { bottom: -10px; } body.sides-fit .tcard.b::after { top: -10px; }
+  body.sides-fit .side.tcard h3 { font-size: clamp(16.5px, 1.6vh + 5px, 23px); }
+  body.sides-fit .side.tcard p { font-size: clamp(13.5px, 1.2vh + 5px, 17px); }
+  body.sides-fit .side.tcard blockquote { font-size: clamp(12.5px, 1vh + 4.5px, 15px); }
+  body.sides-fit .tdl h3 { font-size: clamp(22px, 1.8vh + 10px, 30px); }
+  body.sides-fit .tdl p { font-size: clamp(14px, 1.2vh + 5.5px, 17.5px); }
+}
+@media (min-width: 761px) and (max-height: 740px) {
+  body.sides-fit .tcard blockquote .qtx { -webkit-line-clamp: 1; line-clamp: 1; }
+  body.sides-fit .tcard blockquote:not(.open) .src { display: none; }      /* the source shows when the quote opens */
+  body.sides-fit .tl-hint { display: none; }
+  body.sides-fit .bs { padding-top: 6px; }
+}
+@media (min-width: 761px) and (min-height: 900px) { body.sides-fit .tcard blockquote .qtx { -webkit-line-clamp: 3; line-clamp: 3; } }
+@media (min-width: 761px) and (min-height: 980px) { body.sides-fit .tcard blockquote .qtx { -webkit-line-clamp: 5; line-clamp: 5; } }
+
 /* the same thinkers, grouped by school */
 .tstrip { background: var(--card); border-radius: 20px; box-shadow: 0 0 0 1px var(--line); padding: 12px 18px 14px; }
 .tags { display: inline-flex; gap: 3px; flex-wrap: wrap; justify-content: center; margin-top: 3px; }
@@ -327,6 +360,8 @@ mark.fresh { color: inherit; border-radius: 4px; background: var(--accent-soft);
   .tcard.b { box-shadow: inset 4px 0 0 var(--sideB), 0 0 0 1px var(--line), var(--shadow); }
   .tcard.a::after, .tcard.b::after, .tl2::after, .tbar, .mk, .tl-move, .bs-legend .wide { display: none; }
   .qkey { flex-direction: column; }
+  .bs-h small, .bs-h .nm { display: none; }
+  .bs-h .bsn { display: inline; }
   .qk span { white-space: normal; }
   .tdl { margin: 6px 0 0; }
   .bs-tools .tall { margin-left: auto; }

@@ -144,6 +144,7 @@ def render(*_):
     update_notes_tab()
     hide_tool()
     close_pop()
+    document.body.classList.remove("sides-fit")      # render_sides puts it back for the timeline
     {"text": render_text, "sides": render_sides, "notes": render_notes}[tab]()
     if ci != page["last_case"]:
         window.scrollTo(0, 0)
@@ -1043,6 +1044,8 @@ def render_sides():
                 f'<p class="tl-hint">Select any words in a side to define them, or to ask for other ways to put them. '
                 f'Click a quote to read all of it.</p>')
         below = ""
+        heading = (f'<h2 class="disp bs-h"><small>Case {ci + 1}</small><span class="nm">{esc(CASES[ci]["title"])}</span>'
+                   f'<span class="bsn">Both sides</span></h2>')      # the case's name: its header is hidden here
         legend = ('<span class="bs-legend"><i class="a"></i>Side A<span class="wide">above</span>'
                   '<i class="b"></i>Side B<span class="wide">below</span></span>'
                   '<span class="tl-move"><button data-tl="-1" aria-label="Earlier">&lsaquo;</button>'
@@ -1050,11 +1053,12 @@ def render_sides():
     else:
         body = f'<div class="tstrip">{strip_schools(case_thinkers(edits))}</div>'
         legend = '<span class="bs-legend">The thinkers this case argues from, by school</span>'
+        heading = '<h2 class="disp">Both sides</h2>'
         below = f"""<section class="dl qblock"><div class="merge" aria-hidden="true">{merge_squares()}</div>
         <div class="box"><h3>A dialectical view</h3>{side_para("dialectic", edits)}{edited_line("dialectic", edits, rows)}</div>
       </section>"""
     el("p-sides").innerHTML = f"""<div class="bs">
-      <div class="bs-tools"><h2 class="disp">Both sides</h2><div class="seg" role="group" aria-label="Show the sides">
+      <div class="bs-tools">{heading}<div class="seg" role="group" aria-label="Show the sides">
           <button data-strip="time" aria-pressed="{"true" if mode == "time" else "false"}">Timeline</button>
           <button data-strip="school" aria-pressed="{"true" if mode == "school" else "false"}">Schools</button></div>
         {legend}<a class="tall" href="thinkers.html">All thinkers &rsaquo;</a></div>
@@ -1062,6 +1066,9 @@ def render_sides():
       {below}
     </div>"""
     page["flash"] = None
+    # The timeline fills the screen between the header and the dial, so the page itself does not scroll;
+    # on a phone (the CSS checks the width) it is one column that scrolls as usual.
+    document.body.classList.toggle("sides-fit", mode == "time")
     scroller = real(el("p-sides").querySelector(".tl-scroll"))
     if scroller is not None and keep_x:
         scroller.scrollLeft = keep_x
