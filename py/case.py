@@ -976,7 +976,24 @@ def side_card(s, edits, rows):
             f'<div class="tch"><button class="qt" data-hlq="{s["qi"]}" aria-label="Question {s["qi"] + 1}">'
             f'Q{s["qi"] + 1}</button><h3>{esc(s["label"])}</h3></div>'
             f'<div class="twho">{who_html(s["who"])}{year}</div>'
-            f'{side_para(f, edits)}{edited_line(f, edits, rows)}{quote_html(quote, s["who"])}</article>')
+            f'{side_para(f, edits)}{edited_line(f, edits, rows)}{card_quote(quote, s["who"])}</article>')
+
+
+def card_quote(quote, who):
+    """A side's quote on the timeline: two lines and its source, the whole quote once clicked."""
+    if not quote:
+        return ""
+    by, src = quote.get("by") or who, quote.get("source") or ""
+    check = ('<em class="aiq">Suggested by the AI helper. Check the exact words and the source before '
+             'you quote it in a round.</em>' if quote.get("ai") else "")
+    return (f'<blockquote class="cq" title="Show the whole quote"><span class="qtx">&ldquo;{esc(quote["text"])}&rdquo;</span>'
+            f'<span class="src">{esc(by)}{", " + esc(src) if src else ""}</span>{check}</blockquote>')
+
+
+def dialectic_card(edits, rows, cols):
+    """The dialectical view, where the bar ends and the two colours meet."""
+    return (f'<article class="tdl" id="tdl" style="grid-column:{cols + 1}"><span class="sc">Where both sides meet</span>'
+            f'<h3>A dialectical view</h3>{side_para("dialectic", edits)}{edited_line("dialectic", edits, rows)}</article>')
 
 
 def bar_html(cols, items, seed):
@@ -994,15 +1011,18 @@ def bar_html(cols, items, seed):
         return f'<div class="trow {side}">{out}</div>'
 
     marks = "".join(f'<b class="mk {s["side"]}" style="grid-column:{s["col"] + 1} / span 2"></b>' for s in items)
-    return f'<div class="tbar" aria-hidden="true">{row("a", -1)}{row("b", 1)}</div>{marks}'
+    return (f'<div class="tbar" aria-hidden="true" style="grid-column:1 / {cols + 1}">{row("a", -1)}{row("b", 1)}</div>'
+            f'{marks}')
 
 
 def question_key():
     hl = page.get("hlq")
     return '<div class="qkey">' + "".join(
-        f'<button class="qk{" on" if hl == i else ""}" data-hlq="{i}" aria-pressed="{"true" if hl == i else "false"}">'
+        f'<button class="qk{" on" if hl == i else ""}" data-hlq="{i}" aria-pressed="{"true" if hl == i else "false"}" '
+        f'title="{esc(q["question"])}">'
         f'<b>Q{i + 1}</b><span>{esc(q["question"])}</span></button>'
-        for i, q in enumerate(CASES[page["ci"]]["questions"])) + "</div>"
+        for i, q in enumerate(CASES[page["ci"]]["questions"])) + (
+        '<button class="qk syn" data-go="tdl"><b aria-hidden="true">&#10022;</b><span>A dialectical view</span></button></div>')
 
 
 def render_sides():
@@ -1018,7 +1038,11 @@ def render_sides():
     if mode == "time":
         items, cols = side_slots(edits)
         body = (f'{question_key()}<div class="tl-scroll"><div class="tl2" style="--cols:{cols}">'
-                f'{"".join(side_card(s, edits, rows) for s in items)}{bar_html(cols, items, ci * 10)}</div></div>')
+                f'{"".join(side_card(s, edits, rows) for s in items)}{bar_html(cols, items, ci * 10)}'
+                f'{dialectic_card(edits, rows, cols)}</div></div>'
+                f'<p class="tl-hint">Select any words in a side to define them, or to ask for other ways to put them. '
+                f'Click a quote to read all of it.</p>')
+        below = ""
         legend = ('<span class="bs-legend"><i class="a"></i>Side A<span class="wide">above</span>'
                   '<i class="b"></i>Side B<span class="wide">below</span></span>'
                   '<span class="tl-move"><button data-tl="-1" aria-label="Earlier">&lsaquo;</button>'
@@ -1026,17 +1050,16 @@ def render_sides():
     else:
         body = f'<div class="tstrip">{strip_schools(case_thinkers(edits))}</div>'
         legend = '<span class="bs-legend">The thinkers this case argues from, by school</span>'
+        below = f"""<section class="dl qblock"><div class="merge" aria-hidden="true">{merge_squares()}</div>
+        <div class="box"><h3>A dialectical view</h3>{side_para("dialectic", edits)}{edited_line("dialectic", edits, rows)}</div>
+      </section>"""
     el("p-sides").innerHTML = f"""<div class="bs">
-      <div class="bs-top"><h2 class="disp">Both sides</h2>
-        <p>Select any words in a side to define them, or to ask for other ways to put them.</p></div>
-      <div class="bs-tools"><div class="seg" role="group" aria-label="Show the sides">
+      <div class="bs-tools"><h2 class="disp">Both sides</h2><div class="seg" role="group" aria-label="Show the sides">
           <button data-strip="time" aria-pressed="{"true" if mode == "time" else "false"}">Timeline</button>
           <button data-strip="school" aria-pressed="{"true" if mode == "school" else "false"}">Schools</button></div>
         {legend}<a class="tall" href="thinkers.html">All thinkers &rsaquo;</a></div>
       <section class="qblock tview">{body}</section>
-      <section class="dl qblock"><div class="merge" aria-hidden="true">{merge_squares()}</div>
-        <div class="box"><h3>A dialectical view</h3>{side_para("dialectic", edits)}{edited_line("dialectic", edits, rows)}</div>
-      </section>
+      {below}
     </div>"""
     page["flash"] = None
     scroller = real(el("p-sides").querySelector(".tl-scroll"))
@@ -1498,9 +1521,24 @@ def on_notes_click(event):
 
 
 def on_sides_click(event):
-    b = real(event.target.closest("[data-hlq], [data-strip], [data-thinker], [data-tl]"))
+    q = real(event.target.closest(".tcard blockquote.cq"))
+    if q is not None and window.getSelection().isCollapsed:   # not when words in it were just selected
+        q.classList.toggle("open")
+        return
+    b = real(event.target.closest("[data-hlq], [data-strip], [data-thinker], [data-tl], [data-go]"))
     if b is not None:
-        if b.hasAttribute("data-tl"):                  # move along the timeline, most of a screen at a time
+        if b.hasAttribute("data-go"):                  # the dialectical view, at the end of the timeline
+            card = real(el("tdl"))
+            sc = real(el("p-sides").querySelector(".tl-scroll"))
+            if card is not None and sc is not None:
+                if window.innerWidth > 760:
+                    sc.scrollTo(to_js({"left": sc.scrollWidth, "behavior": "auto" if REDUCE else "smooth"}))
+                else:
+                    card.scrollIntoView(to_js({"block": "start", "behavior": "auto" if REDUCE else "smooth"}))
+                card.classList.remove("flash")
+                card.offsetWidth                       # restart the highlight
+                card.classList.add("flash")
+        elif b.hasAttribute("data-tl"):                  # move along the timeline, most of a screen at a time
             sc = real(el("p-sides").querySelector(".tl-scroll"))
             if sc is not None:
                 sc.scrollBy(to_js({"left": int(b.getAttribute("data-tl")) * sc.clientWidth * 0.75,
